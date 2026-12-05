@@ -156,7 +156,7 @@ def find_tracked_target_matches(
     include_probes: bool = False,
 ) -> tuple[str, list[TrackedTargetMatch], list[TrackedTargetMatch]]:
     """Match tracked targets; probes only when the caller selects identities, not paths."""
-    _explicit_repo, selector, profile = parse_full_spec_selector_text(target_text)
+    explicit_repo, selector, profile = parse_full_spec_selector_text(target_text)
     if profile is not None:
         raise UsageError("tracked target lookup expects a target selector, not a binding")
     if "." in selector:
@@ -170,6 +170,11 @@ def find_tracked_target_matches(
     tracked_targets = list_tracked_targets(context)
     if include_probes:
         tracked_targets += list_tracked_probe_targets(context)
+    # As in package lookup, a `repo:` qualifier filters by repo and only the rest is matched.
+    # Matched as raw text, it would need the package ID to follow the qualifier directly.
+    tracked_targets = [
+        target for target in tracked_targets if explicit_repo is None or target.repo_name == explicit_repo
+    ]
     exact_matches: list[TrackedTargetMatch] = []
     partial_matches: list[TrackedTargetMatch] = []
     for candidate in tracked_targets:
@@ -183,10 +188,10 @@ def find_tracked_target_matches(
             # Probes join sync input matching only as [repo:]package.target; a
             # bare probe or profile name would make a same-named package input ambiguous.
             match_fields = tuple(field for field in match_fields if field.endswith(f".{candidate.target_name}"))
-        if any(field == target_text for field in match_fields):
+        if any(field == selector for field in match_fields):
             exact_matches.append(candidate)
             continue
-        if any(target_text in field for field in match_fields):
+        if any(selector in field for field in match_fields):
             partial_matches.append(candidate)
     return target_text, exact_matches, partial_matches
 

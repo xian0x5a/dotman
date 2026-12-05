@@ -233,3 +233,28 @@ def test_tracked_identity_resolves_name_equal_to_bound_profile(
 
     assert resolved == expected
 
+
+def test_repo_qualified_query_offers_the_same_targets_as_the_bare_query(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setenv("XDG_STATE_HOME", str(tmp_path / "state"))
+    monkeypatch.setenv("XDG_CONFIG_HOME", str(tmp_path / "xdg-config"))
+    repo_roots = {"main": tmp_path / "main", "other": tmp_path / "other"}
+    _write_package(repo_roots["main"], "linux/1password", "d_config_1password_ssh")
+    _write_package(repo_roots["other"], "tools/misc", "d_config_1password_misc")
+    write_tracked_packages_state(tmp_path / "state", repo_name="main", entries=[("linux/1password", "basic")])
+    write_tracked_packages_state(tmp_path / "state", repo_name="other", entries=[("tools/misc", "basic")])
+    engine = DotmanEngine.from_config_path(write_named_manager_config(tmp_path, repo_roots))
+    interaction = ScriptedInteraction(choices=["main:linux/1password"])
+
+    EditResolver(engine.config, engine=engine, interaction=interaction).resolve_tracked_identity(
+        "main:1password", subject="sync scope"
+    )
+
+    [request] = interaction.requests
+    assert isinstance(request, ChoiceRequest)
+    assert {option.value for option in request.options} == {
+        "main:linux/1password",
+        "main:linux/1password.d_config_1password_ssh",
+    }
