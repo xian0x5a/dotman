@@ -404,7 +404,7 @@ dotman --no-confirm sync main:app.settings
 - If the input is not an exact selector, dotman should search package and group IDs for matches.
 - If partial lookup finds exactly one match, dotman may use it directly.
 - If partial lookup finds multiple matches, dotman should display an interactive selection menu.
-- Menu candidates are ordered by how well the query matches: a whole `/`- or `:`-separated segment first, then a segment prefix, then a substring. The query may span segments (`linux/1pass`); a `repo:` qualifier only narrows the candidates.
+- Menu candidates are ordered by how well the query matches: a whole `/`- or `:`-separated segment first, then a segment prefix, then a substring. The query may span segments (`linux/1pass`), and ranking ignores a `repo:` qualifier.
 - On an equal match, a package comes before a target, because target names usually repeat their package's name (`1password` ranks `linux/1password` above `linux/1password.d_config_1password_ssh`). Then a match in a package's own name beats a match in its namespace (`linux` ranks `host/linux` above `linux/foo`).
 - In non-interactive mode, partial lookup with multiple matches should fail and print the candidates.
 - If no matches are found, dotman should fail fast.
