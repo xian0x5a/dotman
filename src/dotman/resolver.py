@@ -37,11 +37,11 @@ class ResolverOption:
 
 
 def normalize_match_fields(*fields: str) -> tuple[str, ...]:
-    # Keep every field, duplicates included: field kinds are built as a parallel tuple,
-    # so dropping one here would shift every later kind onto the wrong field.
+    # Keep every field, duplicates and blanks included: field kinds are built as a parallel
+    # tuple, so dropping one here would shift every later kind onto the wrong field.
     normalized_fields = tuple(field.strip() for field in fields)
-    if not normalized_fields or not all(normalized_fields):
-        raise ValueError("resolver match fields must not be empty")
+    if not any(normalized_fields):
+        raise ValueError("resolver candidates require at least one match field")
     return normalized_fields
 
 
