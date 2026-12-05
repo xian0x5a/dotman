@@ -187,3 +187,96 @@ def test_sync_scope_picker_ranks_by_query_after_repo_qualifier_is_stripped(
     [request] = interaction.requests
     assert isinstance(request, ChoiceRequest)
     assert request.options[0].value == "main:linux/1password"
+
+
+def _write_package(repo_root: Path, package_id: str, target_name: str, *, multi_instance: bool = False) -> None:
+    (repo_root / "profiles").mkdir(parents=True, exist_ok=True)
+    (repo_root / "profiles" / "basic.toml").write_text("", encoding="utf-8")
+    package_root = repo_root / "packages" / package_id
+    (package_root / "files").mkdir(parents=True, exist_ok=True)
+    (package_root / "files" / "conf").write_text(package_id, encoding="utf-8")
+    header = 'binding_mode = "multi_instance"\n\n' if multi_instance else ""
+    path = "~/.config/{{ profile }}/conf" if multi_instance else f"~/.config/{package_id.replace('/', '_')}"
+    render = 'render = "jinja"\n' if multi_instance else ""
+    (package_root / "package.toml").write_text(
+        f'{header}[targets.{target_name}]\nsource = "files/conf"\npath = "{path}"\n{render}',
+        encoding="utf-8",
+    )
+
+
+@pytest.mark.parametrize(
+    ("package_id", "target_name", "expected"),
+    [
+        ("basic", "conf", "alpha:basic<basic>"),
+        ("tool", "basic", "alpha:tool<basic>.basic"),
+    ],
+    ids=["package-named-like-profile", "target-named-like-profile"],
+)
+def test_tracked_identity_resolves_name_equal_to_bound_profile(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    package_id: str,
+    target_name: str,
+    expected: str,
+) -> None:
+    monkeypatch.setenv("XDG_STATE_HOME", str(tmp_path / "state"))
+    monkeypatch.setenv("XDG_CONFIG_HOME", str(tmp_path / "xdg-config"))
+    repo_root = tmp_path / "alpha"
+    _write_package(repo_root, package_id, target_name, multi_instance=True)
+    write_tracked_packages_state(tmp_path / "state", repo_name="alpha", entries=[(package_id, "basic")])
+    engine = DotmanEngine.from_config_path(write_named_manager_config(tmp_path, {"alpha": repo_root}))
+    interaction = ScriptedInteraction(choices=[expected])
+
+    resolved = EditResolver(engine.config, engine=engine, interaction=interaction).resolve_tracked_identity(
+        "basic", subject="sync scope"
+    )
+
+    assert resolved == expected
+
+
+def test_repo_qualified_query_offers_the_same_targets_as_the_bare_query(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setenv("XDG_STATE_HOME", str(tmp_path / "state"))
+    monkeypatch.setenv("XDG_CONFIG_HOME", str(tmp_path / "xdg-config"))
+    repo_roots = {"main": tmp_path / "main", "other": tmp_path / "other"}
+    _write_package(repo_roots["main"], "linux/1password", "d_config_1password_ssh")
+    _write_package(repo_roots["other"], "tools/misc", "d_config_1password_misc")
+    write_tracked_packages_state(tmp_path / "state", repo_name="main", entries=[("linux/1password", "basic")])
+    write_tracked_packages_state(tmp_path / "state", repo_name="other", entries=[("tools/misc", "basic")])
+    engine = DotmanEngine.from_config_path(write_named_manager_config(tmp_path, repo_roots))
+    interaction = ScriptedInteraction(choices=["main:linux/1password"])
+
+    EditResolver(engine.config, engine=engine, interaction=interaction).resolve_tracked_identity(
+        "main:1password", subject="sync scope"
+    )
+
+    [request] = interaction.requests
+    assert isinstance(request, ChoiceRequest)
+    assert {option.value for option in request.options} == {
+        "main:linux/1password",
+        "main:linux/1password.d_config_1password_ssh",
+    }
+
+
+@pytest.mark.parametrize("query", ["alpha:work", "work"])
+def test_exact_package_query_stays_unambiguous_when_another_package_is_bound_to_that_name(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    query: str,
+) -> None:
+    monkeypatch.setenv("XDG_STATE_HOME", str(tmp_path / "state"))
+    monkeypatch.setenv("XDG_CONFIG_HOME", str(tmp_path / "xdg-config"))
+    repo_root = tmp_path / "alpha"
+    _write_package(repo_root, "work", "conf")
+    _write_package(repo_root, "git", "gitconfig", multi_instance=True)
+    (repo_root / "profiles" / "work.toml").write_text("", encoding="utf-8")
+    write_tracked_packages_state(tmp_path / "state", repo_name="alpha", entries=[("work", "basic"), ("git", "work")])
+    engine = DotmanEngine.from_config_path(write_named_manager_config(tmp_path, {"alpha": repo_root}))
+
+    resolved = EditResolver(engine.config, engine=engine, interaction=None).resolve_tracked_identity(
+        query, subject="sync scope"
+    )
+
+    assert resolved == "alpha:work"
