@@ -154,3 +154,36 @@ def test_tracked_identity_resolution_returns_canonical_package_or_target(
     assert resolver.resolve_tracked_identity("git", subject="sync scope") == "alpha:git<basic>"
     assert resolver.resolve_tracked_identity("gitconfig", subject="sync scope") == "alpha:git<basic>.gitconfig"
     assert interaction.requests[0].header_text == "Select a sync scope for 'gitconfig':"
+
+
+def test_sync_scope_picker_ranks_by_query_after_repo_qualifier_is_stripped(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setenv("XDG_STATE_HOME", str(tmp_path / "state"))
+    monkeypatch.setenv("XDG_CONFIG_HOME", str(tmp_path / "xdg-config"))
+    repo_root = tmp_path / "main"
+    (repo_root / "profiles").mkdir(parents=True)
+    (repo_root / "profiles" / "basic.toml").write_text("", encoding="utf-8")
+    package_ids = ("linux/1password", "a/x1pass")
+    for package_id in package_ids:
+        package_root = repo_root / "packages" / package_id
+        (package_root / "files").mkdir(parents=True)
+        (package_root / "files" / "conf").write_text(package_id, encoding="utf-8")
+        (package_root / "package.toml").write_text(
+            f'[targets.conf]\nsource = "files/conf"\npath = "~/.config/{package_id.replace("/", "_")}"\n',
+            encoding="utf-8",
+        )
+    write_tracked_packages_state(
+        tmp_path / "state", repo_name="main", entries=[(package_id, "basic") for package_id in package_ids]
+    )
+    engine = DotmanEngine.from_config_path(write_named_manager_config(tmp_path, {"main": repo_root}))
+    interaction = ScriptedInteraction(choices=["main:linux/1password"])
+
+    EditResolver(engine.config, engine=engine, interaction=interaction).resolve_tracked_identity(
+        "main:1pass", subject="sync scope"
+    )
+
+    [request] = interaction.requests
+    assert isinstance(request, ChoiceRequest)
+    assert request.options[0].value == "main:linux/1password"
