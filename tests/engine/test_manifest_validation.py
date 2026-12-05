@@ -71,6 +71,8 @@ def load_repo(tmp_path: Path, files: dict[str, str]) -> None:
         ("profiles/work.toml", "vars = 5\n", r"work\.toml vars must be a table"),
         ("profiles/work.toml", "includes = [1]\n", r"work\.toml includes\[0\] must be a string"),
         ("profiles/we<ird>.toml", "", r"we<ird>\.toml: invalid profile id 'we<ird>'"),
+        ("profiles/  .toml", "", r"profiles/  \.toml: profile id must not be empty"),
+        ("profiles/work/  .toml", "", r"profiles/work/  \.toml: invalid profile id 'work/  '"),
     ],
 )
 def test_manifest_errors_name_file_and_field(tmp_path: Path, relative_path: str, text: str, expected: str) -> None:

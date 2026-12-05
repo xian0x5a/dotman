@@ -67,7 +67,14 @@ def validate_group_id(group_id: str) -> None:
 
 def validate_profile_id(profile_id: str) -> None:
     validate_printable(profile_id, kind="profile id")
-    if any(character in profile_id for character in PROFILE_ID_RESERVED_CHARACTERS):
+    if not profile_id.strip():
+        raise UsageError("profile id must not be empty")
+    # Each `/` part names a folder or file under profiles/; a blank one shows as nothing in a
+    # menu and cannot be told apart when typed, so `work/  ` is refused like a blank ID.
+    if (
+        any(character in profile_id for character in PROFILE_ID_RESERVED_CHARACTERS)
+        or any(not part.strip() for part in profile_id.split("/"))
+    ):
         raise UsageError(f"invalid profile id '{profile_id}'")
 
 
