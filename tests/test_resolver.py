@@ -149,6 +149,12 @@ DESKTOP_TARGET = ("linux/1password", "f_local_share_applications_1password_quick
             ["package linux/1password"],
             id="slash-query-prefers-segment-boundary",
         ),
+        pytest.param(
+            "/ssh",
+            [_package("a/b/sshx"), _package("net/ssh")],
+            ["package net/ssh"],
+            id="leading-separator-marks-boundary-not-content",
+        ),
     ],
 )
 def test_rank_resolver_option_orders_candidates_by_match_quality_then_kind_then_name_segment(

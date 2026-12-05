@@ -14,7 +14,8 @@ Match = TypeVar("Match")
 
 
 # `@profile` is intentionally a weaker fallback field, not a peer selector segment.
-SEGMENT_SEPARATOR_PATTERN = re.compile(r"[/:]")
+SEGMENT_SEPARATORS = "/:"
+SEGMENT_SEPARATOR_PATTERN = re.compile(f"[{re.escape(SEGMENT_SEPARATORS)}]")
 
 # Match quality, best first: the query covers whole segments, starts a segment, or sits inside one.
 WHOLE_SEGMENT_MATCH, SEGMENT_PREFIX_MATCH, SUBSTRING_MATCH = 0, 1, 2
@@ -221,6 +222,12 @@ def _occurrence_starts(query: str, text: str) -> list[int]:
 
 
 def _occurrence_rank(text: str, start: int, end: int) -> FieldMatchRank:
+    # A separator at either end of the query (`/ssh`, `linux/`) marks a segment boundary;
+    # counted as content, it would make a whole-segment match look like a mid-segment one.
+    content = text[start:end].strip(SEGMENT_SEPARATORS)
+    if content:
+        start = text.index(content, start)
+        end = start + len(content)
     segment_start = _segment_start(text, start)
     segment_end = _segment_end(text, end)
     if start != segment_start:
