@@ -22,7 +22,7 @@ from dotman.models import (
     repo_qualified_target_text,
 )
 from dotman.repository import Repository
-from dotman.resolver import build_target_match_fields
+from dotman.resolver import build_target_field_kinds, build_target_match_fields
 from dotman.package_resolution import (
     bound_profile_for_package,
     parse_full_spec_selector_text,
@@ -178,20 +178,28 @@ def find_tracked_target_matches(
     exact_matches: list[TrackedTargetMatch] = []
     partial_matches: list[TrackedTargetMatch] = []
     for candidate in tracked_targets:
-        match_fields = build_target_match_fields(
-            repo_name=candidate.repo_name,
-            package_id=candidate.package_id,
-            target_name=candidate.target_name,
-            bound_profile=candidate.bound_profile,
-        )
+        match_fields = tuple(zip(
+            build_target_match_fields(
+                repo_name=candidate.repo_name,
+                package_id=candidate.package_id,
+                target_name=candidate.target_name,
+                bound_profile=candidate.bound_profile,
+            ),
+            build_target_field_kinds(has_bound_profile=candidate.bound_profile is not None),
+            strict=True,
+        ))
         if candidate.target_kind == "probe":
             # Probes join sync input matching only as [repo:]package.target; a
             # bare probe or profile name would make a same-named package input ambiguous.
-            match_fields = tuple(field for field in match_fields if field.endswith(f".{candidate.target_name}"))
-        if any(field == selector for field in match_fields):
+            match_fields = tuple(
+                (field, kind) for field, kind in match_fields if field.endswith(f".{candidate.target_name}")
+            )
+        # A bound profile is a weaker fallback field: it can surface a target in a partial
+        # match, but naming a profile never picks one target, just as in package lookup.
+        if any(field == selector for field, kind in match_fields if kind != "profile"):
             exact_matches.append(candidate)
             continue
-        if any(selector in field for field in match_fields):
+        if any(selector in field for field, _kind in match_fields):
             partial_matches.append(candidate)
     return target_text, exact_matches, partial_matches
 

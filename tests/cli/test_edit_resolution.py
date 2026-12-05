@@ -258,3 +258,25 @@ def test_repo_qualified_query_offers_the_same_targets_as_the_bare_query(
         "main:linux/1password",
         "main:linux/1password.d_config_1password_ssh",
     }
+
+
+@pytest.mark.parametrize("query", ["alpha:work", "work"])
+def test_exact_package_query_stays_unambiguous_when_another_package_is_bound_to_that_name(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    query: str,
+) -> None:
+    monkeypatch.setenv("XDG_STATE_HOME", str(tmp_path / "state"))
+    monkeypatch.setenv("XDG_CONFIG_HOME", str(tmp_path / "xdg-config"))
+    repo_root = tmp_path / "alpha"
+    _write_package(repo_root, "work", "conf")
+    _write_package(repo_root, "git", "gitconfig", multi_instance=True)
+    (repo_root / "profiles" / "work.toml").write_text("", encoding="utf-8")
+    write_tracked_packages_state(tmp_path / "state", repo_name="alpha", entries=[("work", "basic"), ("git", "work")])
+    engine = DotmanEngine.from_config_path(write_named_manager_config(tmp_path, {"alpha": repo_root}))
+
+    resolved = EditResolver(engine.config, engine=engine, interaction=None).resolve_tracked_identity(
+        query, subject="sync scope"
+    )
+
+    assert resolved == "alpha:work"
