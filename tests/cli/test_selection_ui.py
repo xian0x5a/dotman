@@ -63,7 +63,7 @@ def test_render_package_target_label_renders_package_instance_targets() -> None:
     ) == "example:profiled<work>.managed"
 
 
-def test_resolve_match_ranks_leftmost_selector_segments_first() -> None:
+def test_resolve_match_ranks_segment_prefix_before_mid_segment_substring() -> None:
     interaction = ScriptedInteraction(choices=["sandbox:sunshine"])
 
     selected = resolve_match(

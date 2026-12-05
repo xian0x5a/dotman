@@ -100,7 +100,7 @@ class EditResolver:
         selected = self._resolve_candidates(
             exact_candidates=exact_candidates,
             partial_candidates=partial_candidates,
-            query_text=package_query,
+            ranking_query=package_query,
             header_text=f"Select a tracked package for '{package_query}':",
             exact_error=self._tracked_package_exact_error(package_query, exact_matches),
             partial_error=(
@@ -131,7 +131,7 @@ class EditResolver:
         return self._resolve_candidates(
             exact_candidates=exact_candidates,
             partial_candidates=partial_candidates,
-            query_text=query_text,
+            ranking_query=self._ranking_query(query_text),
             header_text=f"Select a tracked target for '{query_text}':",
             exact_error=(
                 f"tracked target '{query_text}' is ambiguous: "
@@ -206,7 +206,7 @@ class EditResolver:
         return self._resolve_candidates(
             exact_candidates=[self._query_candidate(candidate, value_of) for candidate in exact_candidates],
             partial_candidates=[self._query_candidate(candidate, value_of) for candidate in partial_candidates],
-            query_text=query_text,
+            ranking_query=self._ranking_query(query),
             header_text=header_text,
             exact_error=(
                 f"{subject} '{query_text}' is ambiguous: "
@@ -226,6 +226,15 @@ class EditResolver:
                 else None
             ),
         )
+
+    @staticmethod
+    def _ranking_query(query_text: str) -> str:
+        """Drop a `repo:` qualifier, as the other pickers do before ranking.
+
+        The qualifier only narrows the candidates. Left on the query, it keeps the query
+        from matching any package or target name, so every candidate would tie.
+        """
+        return parse_full_spec_selector_text(query_text)[1]
 
     def _not_found_error(self, subject: str, query_text: str, not_found: str) -> str:
         """Explain a miss; a query naming a stale tracked row says why that row cannot match."""
@@ -278,7 +287,7 @@ class EditResolver:
                 if candidate.value in {repo_config.name for repo_config in exact_repos}
             ],
             partial_candidates=[] if exact_repos else candidates,
-            query_text=repo_query or "",
+            ranking_query=repo_query or "",
             header_text=selection_header,
             exact_error=(
                 f"{command_label} '{repo_query}' is ambiguous: "
@@ -309,7 +318,7 @@ class EditResolver:
         *,
         exact_candidates: Sequence[_Candidate[CandidateValue]],
         partial_candidates: Sequence[_Candidate[CandidateValue]],
-        query_text: str,
+        ranking_query: str,
         header_text: str,
         exact_error: str,
         partial_error: str,
@@ -318,8 +327,8 @@ class EditResolver:
         single_partial_error: str | None,
         rank_candidates: bool = True,
     ) -> CandidateValue:
-        ranked_exact = self._rank_candidates(exact_candidates, query_text, rank_candidates)
-        ranked_partial = self._rank_candidates(partial_candidates, query_text, rank_candidates)
+        ranked_exact = self._rank_candidates(exact_candidates, ranking_query, rank_candidates)
+        ranked_partial = self._rank_candidates(partial_candidates, ranking_query, rank_candidates)
         if len(ranked_exact) == 1:
             return ranked_exact[0].value
         if len(ranked_exact) > 1:
