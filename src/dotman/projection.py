@@ -37,7 +37,7 @@ from dotman.models import (
     TargetPathRule,
     TargetSpec,
     repo_qualified_target_text,
-    target_path_rule_matches,
+    path_rule_selects,
 )
 from dotman.package_resolution import resolve_package_ids
 from dotman.repository import Repository
@@ -433,7 +433,7 @@ def render_target_path_rules(
     return tuple(
         TargetPathRule(
             name=rule.name,
-            pattern=rule.pattern,
+            patterns=rule.patterns,
             priority=rule.priority,
             chmod=rule.chmod,
             render=render_template_string(rule.render, context, base_dir=base_dir, source_path=base_dir) if rule.render != "raw" else "raw",
@@ -451,7 +451,7 @@ def render_target_path_rules(
             compare_live_explicit=rule.compare_live_explicit,
             editor_explicit=rule.editor_explicit,
             priority_explicit=rule.priority_explicit,
-            pattern_explicit=rule.pattern_explicit,
+            patterns_explicit=rule.patterns_explicit,
             sync_policy_explicit=rule.sync_policy_explicit,
             hooks=rule.hooks,
         )
@@ -493,7 +493,7 @@ def directory_child_policy(
     editor = default_editor or EditorSpec()
     sync_policy = default_sync_policy
     for rule in path_rules:
-        if not target_path_rule_matches(relative_path, rule.pattern):
+        if not path_rule_selects(relative_path, rule.patterns):
             continue
         if rule.chmod is not None:
             desired_chmod = rule.chmod

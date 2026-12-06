@@ -682,14 +682,14 @@ def test_cli_renders_repo_and_target_guard_diagnostics_in_human_and_json_output(
             "identity": "repo-skip",
             "direction": "push",
             "scope_kind": "repo",
-            "path_rule_pattern": None,
+            "path_rule": None,
             "reason": "repo mismatch",
         },
         {
             "identity": "target-skip:app.config",
             "direction": "push",
             "scope_kind": "target",
-            "path_rule_pattern": None,
+            "path_rule": None,
             "reason": "target mismatch",
         },
     ]

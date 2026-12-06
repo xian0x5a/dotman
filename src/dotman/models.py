@@ -166,7 +166,8 @@ class EditorSpec:
 
 @dataclass(frozen=True)
 class TargetPathRule:
-    pattern: str
+    # Ordered entries; a leading `!` excludes. See `path_rule_selects`.
+    patterns: tuple[str, ...]
     name: str = ""
     priority: int = 0
     chmod: str | None = None
@@ -184,18 +185,32 @@ class TargetPathRule:
     compare_live_explicit: bool = field(default=False, repr=False, compare=False)
     editor_explicit: bool = field(default=False, repr=False, compare=False)
     priority_explicit: bool = field(default=False, repr=False, compare=False)
-    pattern_explicit: bool = field(default=False, repr=False, compare=False)
+    patterns_explicit: bool = field(default=False, repr=False, compare=False)
     sync_policy_explicit: bool = field(default=False, repr=False, compare=False)
     hooks: dict[str, "HookSpec"] | None = None
 
     def to_dict(self) -> dict[str, Any]:
         return {
-            "name": self.name, "pattern": self.pattern, "priority": self.priority,
+            "name": self.name, "patterns": list(self.patterns), "priority": self.priority,
             "chmod": self.chmod, "render": _serialized_projection(self.render), "capture": _serialized_projection(self.capture),
             "compare": {"repo": _serialized_projection(self.compare_repo), "live": _serialized_projection(self.compare_live)},
             "editor": self.editor.to_dict(), "sync_policy": self.sync_policy,
             "additional_sources": list(self.additional_sources),
         }
+
+
+def path_rule_selects(relative_path: str, patterns: tuple[str, ...]) -> bool:
+    """Whether a Path Rule's ordered entries select a child file.
+
+    As in Git ignore files, the last entry that matches decides: a plain entry
+    selects the file and a `!` entry excludes it. Unlike Git, entries only ever
+    match file paths, so no directory rule can stop a later entry.
+    """
+    for entry in reversed(patterns):
+        excluded = entry.startswith("!")
+        if target_path_rule_matches(relative_path, entry[1:] if excluded else entry):
+            return not excluded
+    return False
 
 
 def target_path_rule_matches(relative_path: str, pattern: str) -> bool:
@@ -545,7 +560,7 @@ class GuardSkip:
     package_id: str | None = None
     bound_profile: str | None = None
     target_name: str | None = None
-    path_rule_pattern: str | None = None
+    path_rule: str | None = None
     reason: str | None = None
 
     @property
@@ -576,8 +591,8 @@ class GuardSkip:
         }
         if self.target_name is not None:
             payload["target_name"] = self.target_name
-        if self.path_rule_pattern is not None:
-            payload["path_rule_pattern"] = self.path_rule_pattern
+        if self.path_rule is not None:
+            payload["path_rule"] = self.path_rule
         return payload
 
 

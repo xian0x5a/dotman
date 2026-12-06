@@ -19,7 +19,7 @@ from dotman.models import (
     resolved_package_identity_key,
     package_ref_text,
     repo_qualified_target_text,
-    target_path_rule_matches,
+    path_rule_selects,
 )
 from dotman.projection import TargetMetadata, build_package_hook_env, build_repo_hook_env
 from dotman.templates import render_template_string
@@ -40,7 +40,7 @@ class GuardPlanningError(ValueError):
         package_id: str | None,
         bound_profile: str | None,
         target_name: str | None,
-        path_rule_pattern: str | None,
+        path_rule: str | None,
         hook_name: str,
         exit_code: int,
         detail: str | None,
@@ -50,7 +50,7 @@ class GuardPlanningError(ValueError):
         self.package_id = package_id
         self.bound_profile = bound_profile
         self.target_name = target_name
-        self.path_rule_pattern = path_rule_pattern
+        self.path_rule = path_rule
         self.hook_name = hook_name
         self.exit_code = exit_code
         self.output_line = detail
@@ -100,7 +100,7 @@ def _run_planning_guard(
     package_id: str | None = None,
     bound_profile: str | None = None,
     target_name: str | None = None,
-    path_rule_pattern: str | None = None,
+    path_rule: str | None = None,
 ) -> GuardSkip | None:
     for command_spec in guard_spec.commands:
         command = render_template_string(
@@ -132,7 +132,7 @@ def _run_planning_guard(
                 package_id=package_id,
                 bound_profile=bound_profile,
                 target_name=target_name,
-                path_rule_pattern=path_rule_pattern,
+                path_rule=path_rule,
                 reason=detail,
             )
         raise GuardPlanningError(
@@ -141,7 +141,7 @@ def _run_planning_guard(
             package_id=package_id,
             bound_profile=bound_profile,
             target_name=target_name,
-            path_rule_pattern=path_rule_pattern,
+            path_rule=path_rule,
             hook_name=guard_name,
             exit_code=exit_code,
             detail=detail,
@@ -344,12 +344,13 @@ def evaluate_directory_path_rule_guards(
         matching_paths = {
             relative_path
             for relative_path in remaining_paths
-            if target_path_rule_matches(relative_path, rule.pattern)
+            if path_rule_selects(relative_path, rule.patterns)
         }
         if not matching_paths:
             continue
         rule_env = dict(target_env)
-        rule_env["DOTMAN_PATH_RULE_PATTERN"] = rule.pattern
+        rule_env["DOTMAN_PATH_RULE"] = rule.name
+        rule_env["DOTMAN_PATH_RULE_PATTERN"] = "\n".join(rule.patterns)
         skip = _run_planning_guard(
             command_runtime=command_runtime,
             guard_spec=guard_spec,
@@ -361,7 +362,7 @@ def evaluate_directory_path_rule_guards(
             package_id=package_id,
             bound_profile=bound_profile,
             target_name=target_name,
-            path_rule_pattern=rule.pattern,
+            path_rule=rule.name,
         )
         if skip is None:
             continue

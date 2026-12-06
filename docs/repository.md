@@ -116,8 +116,9 @@ under `examples/repo/`.
 - `append` should mirror the object shape it targets, for example:
   - `[append.hooks]`
   - `pre_push = ["{{ INSTALL }} extra-tool"]`
-- Appendable lists: `depends`, `reserved_paths`, `ignore.patterns` (package or target), `editor.additional_sources`, `additional_triggers`, hook commands, and list-valued `vars`.
+- Appendable lists: `depends`, `reserved_paths`, `ignore.patterns` (package or target), path rule `patterns`, `editor.additional_sources`, `additional_triggers`, hook commands, and list-valued `vars`.
 - `append` should fail if the targeted inherited field is not a list. Path rules are a keyed table: to add one, declare it in the child.
+- A path rule's `pattern` or `patterns` in a child replaces the inherited entries. `[append.targets.<name>.path_rules.<rule>]` with `patterns = [...]` adds entries after the inherited ones, so they decide over them: `patterns = ["!secrets/local.conf"]` excludes one more file.
 - Appending to an appendable list that no parent sets starts from an empty list. Appending to a hook or `vars` entry that doesn't exist fails.
 - `remove` and `append` errors name the child's `package.toml`.
 - Targets and hooks should stay keyed so merges remain deterministic.
@@ -145,7 +146,7 @@ chmod = "600"
 - Target keys are arbitrary manifest identifiers.
 - Tools may still generate deterministic path-derived target keys for convenience, but that naming is a convention rather than a schema rule.
 - `path` may use `~/...` for home-relative destinations or an absolute path otherwise.
-- `source`, `path`, each path rule `pattern` and each editor `additional_sources` entry must pass `str.isprintable()` as written, before templates render and before `~` and `$VAR` expand. A value with a control character, bidi override or non-ASCII space such as NBSP fails to load with a usage error that names `package.toml`, the target and the field, and shows the value with each unprintable character as `\uNNNN`. Authored names and paths print as written everywhere else; a path after rendering and expansion is outside text and prints escaped.
+- `source`, `path`, each path rule `pattern` or `patterns` entry and each editor `additional_sources` entry must pass `str.isprintable()` as written, before templates render and before `~` and `$VAR` expand. A value with a control character, bidi override or non-ASCII space such as NBSP fails to load with a usage error that names `package.toml`, the target and the field, and shows the value with each unprintable character as `\uNNNN`. Authored names and paths print as written everywhere else; a path after rendering and expansion is outside text and prints escaped.
 - Targets may define `type = "file" | "directory"` when filesystem inference is not enough, such as when both source and live paths are absent. An explicit type establishes the endpoint kind, not permission to Render a missing file source.
 - Targets may define `chmod` when the installed root path needs an explicit mode. Target and path-rule `chmod` values are strings of 3 or 4 octal digits such as `"600"` or `"0755"`.
 - `chmod` is optional and should usually be omitted unless the target needs a non-default live mode.
@@ -156,17 +157,18 @@ chmod = "600"
 - For directory targets, `chmod` applies to the live directory root only; child files mirror Git semantics and carry only the executable bit, not full permission bits such as `600` vs `644`.
 - Directory targets may define target-level `render` and `capture`; for directory targets these apply as defaults for every child file.
 - Sync discovers directory children through one symmetric control-aware census, then resolves named Path Rules even for repository-only or live-only children. Each child has canonical identity `repo:package.target/<relative/child>`. Controls, ignored paths and directory nodes are not Sync Units; see [Sync lifecycle](sync.md#directory-census-and-child-capability) for the current Observation and convergence boundary.
-- Directory targets may define named `[targets.<name>.path_rules.<rule>]` tables for path-scoped child policy. Rule names contain only letters, numbers, `_`, or `-`; `priority` orders matches and rule names provide the lexical tie-break. Path rules support `pattern`, `preset`, `priority`, `chmod`, `render`, `capture`, `compare.repo`, `compare.live`, `editor`, `sync_policy`, and a guard-only `hooks` namespace.
-- Path-rule `pattern` values are globs anchored at the directory target root that must match a child file's whole relative path, so `in/*` matches `in/x` but neither `cache/in/x` nor `in/x/y`, and a slash-free pattern such as `config.toml` matches only at the root. `*`, `?` and `[...]` stay within one path segment. A `**` segment spans any number of segments: `**/data.json` matches `data.json` at any depth, `a/**/b` matches `a/b` and `a/x/y/b`, and a trailing `in/**` matches every file inside `in`. A rule matches files, never directories, so `x` does not cover `x/y`. Patterns must not be absolute or end in `/`, and must not contain empty, `.` or `..` segments.
+- Directory targets may define named `[targets.<name>.path_rules.<rule>]` tables for path-scoped child policy. Rule names contain only letters, numbers, `_`, or `-`; `priority` orders matches and rule names provide the lexical tie-break. Path rules support `pattern` or `patterns`, `preset`, `priority`, `chmod`, `render`, `capture`, `compare.repo`, `compare.live`, `editor`, `sync_policy`, and a guard-only `hooks` namespace.
+- A path rule selects child files with `pattern`, one glob, or `patterns`, a non-empty list of globs; a rule sets one key or the other, not both. Each glob is anchored at the directory target root and must match a child file's whole relative path, so `in/*` matches `in/x` but neither `cache/in/x` nor `in/x/y`, and a slash-free pattern such as `config.toml` matches only at the root. `*`, `?` and `[...]` stay within one path segment. A `**` segment spans any number of segments: `**/data.json` matches `data.json` at any depth, `a/**/b` matches `a/b` and `a/x/y/b`, and a trailing `in/**` matches every file inside `in`. A rule matches files, never directories, so `x` does not cover `x/y`. Patterns must not be absolute or end in `/`, and must not contain empty, `.` or `..` segments.
+- A `patterns` entry that starts with `!` excludes the files it matches. As in a `.gitignore`, the last entry that matches a file decides: `patterns = ["secrets/**", "!secrets/public.conf"]` selects every file below `secrets` except `secrets/public.conf`, and a later entry can select an excluded file again. A file that no entry matches is outside the rule. Unlike Git, an excluded directory does not stop a later entry, because entries only ever match files. After package inheritance a rule needs at least one entry without `!`. `!` always excludes; a pattern cannot start with a literal `!`.
 - Path-rule `preset` reuses built-in target presets as defaults for matching child files. Useful example: `preset = "jinja-patch"` applies Jinja render, patch capture, and the required patch-review views for that path rule.
 - Path-rule `render`, `capture`, `compare`, `editor`, and `sync_policy` override target defaults. Priority defaults to `0`; evaluate lower to higher priority, then lexical rule name. Higher-priority non-empty fields win independently. Names are unique in the effective target, contain neither `.` nor `/`, and annotate diagnostics rather than identity. Package inheritance merges rules by name; Guards use the same order.
 - Child Pull Views resolve from the effective inherited `compare` pair; `compare.live` defaults to `capture`, whose default provider is `raw`.
 - `capture = "patch"` is allowed for directory child files when the effective child settings satisfy the same file-like requirements: effective non-raw `render`, `compare.repo = "render"`, and `compare.live = "raw"`. A child whose folded Path Rule settings break them fails planning for the run.
 - Path-rule `chmod` values apply during Push and Sync live publication only. `pull` still stores only bytes plus the Git executable bit because Git cannot represent full child file modes such as `600`.
 - If multiple path rules match the same child file, fields compose independently in ascending priority and lexical rule-name order; an explicitly set field from a later rule wins without resetting other fields. Matching guards run in that same deterministic order and must all pass.
-- A Path Rule Guard becomes active when its pattern matches managed repository-side or live-side candidates after unified exclusions and control-file filtering. Under exact child selection, managed entries that overlap a selected child as an ancestor or descendant are candidates too, so a skipped structural blocker reads as it would under full selection.
+- A Path Rule Guard becomes active when its rule selects managed repository-side or live-side candidates after unified exclusions and control-file filtering. Under exact child selection, managed entries that overlap a selected child as an ancestor or descendant are candidates too, so a skipped structural blocker reads as it would under full selection.
 - Each active Path Rule Guard runs once per directional family, not once per child. Exit `100` narrows matching children's capability; it never widens configured policy.
-- Path-rule guard environments retain target-root `DOTMAN_REPO_PATH` / `DOTMAN_LIVE_PATH` values and add `DOTMAN_PATH_RULE_PATTERN`. They do not expose one child path.
+- Path-rule guard environments retain target-root `DOTMAN_REPO_PATH` / `DOTMAN_LIVE_PATH` values and add `DOTMAN_PATH_RULE` (the rule name) and `DOTMAN_PATH_RULE_PATTERN` (the rule's entries, one per line). They do not expose one child path. Guard-skip rows, their JSON and planning errors name the rule, as in `(path rule: secrets)`.
 
 Example:
 
@@ -176,7 +178,7 @@ source = "files/config"
 path = "~/.config/app"
 
 [targets.config.path_rules.secrets]
-pattern = "secrets/*.conf"
+patterns = ["secrets/**", "!secrets/public.conf"]
 chmod = "600"
 
 [targets.config.path_rules.secrets.hooks]

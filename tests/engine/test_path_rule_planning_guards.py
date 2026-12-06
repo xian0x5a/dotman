@@ -61,6 +61,10 @@ def _guard_skips(session) -> list:
     return [row.guard_skip for row in session.view.rows if getattr(row, "kind", None) == "guard-skip"]
 
 
+def _skip_labels(session) -> list[str]:
+    return [row.row_id for row in session.view.rows if getattr(row, "kind", None) == "guard-skip"]
+
+
 def test_path_rule_guards_normalize_supported_command_forms_and_elevation(tmp_path: Path) -> None:
     repo_root = tmp_path / "repo"
     _write_directory_package(
@@ -233,8 +237,9 @@ def test_overlapping_path_rule_guards_run_in_order_prune_work_and_keep_scalar_pr
     with _open(_engine(tmp_path, repo_root), tmp_path) as session:
         assert [(unit.identity.child_path, unit.chmod) for unit in session.view.observations] == [("b.txt", "640")]
         assert [
-            (skip.scope_kind, skip.scope_label, skip.path_rule_pattern, skip.reason) for skip in _guard_skips(session)
-        ] == [("path_rule", "fixture:app.config", "a.txt", "a disabled")]
+            (skip.scope_kind, skip.scope_label, skip.reason) for skip in _guard_skips(session)
+        ] == [("path_rule", "fixture:app.config", "a disabled")]
+        assert _skip_labels(session) == ["fixture:app.config (guard_push) (path rule: rule1)"]
 
     assert marker.read_text(encoding="utf-8").splitlines() == ["skip-a", "broad", "specific-b"]
 
@@ -256,7 +261,7 @@ def test_path_rule_guard_environment_uses_target_roots_and_pattern_without_child
                 pattern="*.txt",
                 operation="push",
                 command=(
-                    f'printf "%s|%s|%s|%s\\n" "$DOTMAN_PATH_RULE_PATTERN" "$DOTMAN_REPO_PATH" '
+                    f'printf "%s|%s|%s|%s|%s\\n" "$DOTMAN_PATH_RULE" "$DOTMAN_PATH_RULE_PATTERN" "$DOTMAN_REPO_PATH" '
                     f'"$DOTMAN_LIVE_PATH" "${{DOTMAN_CHILD_PATH-unset}}" > {quoted_marker}; '
                     "printf 'host mismatch\\n'; exit 100"
                 ),
@@ -269,11 +274,11 @@ def test_path_rule_guard_environment_uses_target_roots_and_pattern_without_child
         assert [skip.reason for skip in _guard_skips(session)] == ["host mismatch"]
 
     assert marker.read_text(encoding="utf-8").strip() == "|".join(
-        ["*.txt", str(source_root), str(home / ".config" / "app"), "unset"]
+        ["rule1", "*.txt", str(source_root), str(home / ".config" / "app"), "unset"]
     )
 
 
-def test_path_rule_guard_hard_failure_names_target_and_pattern_without_output(
+def test_path_rule_guard_hard_failure_names_target_and_rule_without_output(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
@@ -298,10 +303,10 @@ def test_path_rule_guard_hard_failure_names_target_and_pattern_without_output(
     assert isinstance(failed, SessionOpenFailed)
     assert failed.diagnostic.code == "planning-failed"
     # Guard output may contain managed content, so it never reaches the diagnostic.
-    assert failed.diagnostic.message == "fixture:app.config (path rule: *.txt) guard_push failed with exit 7"
+    assert failed.diagnostic.message == "fixture:app.config (path rule: rule1) guard_push failed with exit 7"
 
 
-def test_all_path_rule_work_skipped_cli_reports_pattern_without_execution(
+def test_all_path_rule_work_skipped_cli_reports_rule_name_without_execution(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
     capsys: pytest.CaptureFixture[str],
@@ -325,7 +330,7 @@ def test_all_path_rule_work_skipped_cli_reports_pattern_without_execution(
     write_tracked_packages_state(tmp_path / "state", repo_name="fixture", entries=[("app", "default")])
     assert main(["--config", str(config_path), "--no-confirm", "push"]) == 0
     human_output = capsys.readouterr().out
-    assert "[skipped] fixture:app.config (guard_push) (path rule: *.txt)" in human_output
+    assert "[skipped] fixture:app.config (guard_push) (path rule: rule1)" in human_output
     assert "Guard skipped: directory disabled" in human_output
     assert not (home / ".config/app/one.txt").exists()
 
@@ -337,7 +342,7 @@ def test_all_path_rule_work_skipped_cli_reports_pattern_without_execution(
             "identity": "fixture:app.config",
             "direction": "push",
             "scope_kind": "path_rule",
-            "path_rule_pattern": "*.txt",
+            "path_rule": "rule1",
             "reason": "directory disabled",
         }
     ]
@@ -361,4 +366,94 @@ def test_path_rule_pattern_is_anchored_at_target_root_during_planning(
 
     with _open(_engine(tmp_path, repo_root), tmp_path) as session:
         assert [unit.identity.child_path for unit in session.view.observations] == ["cache/in/x"]
-        assert [skip.path_rule_pattern for skip in _guard_skips(session)] == ["in/*"]
+        assert _skip_labels(session) == ["fixture:app.config (guard_push) (path rule: rule1)"]
+
+
+def _list_guard_rule(patterns: list[str], command: str, extra: list[str] | None = None) -> list[str]:
+    return [
+        f"patterns = {json.dumps(patterns)}",
+        *(extra or []),
+        f"hooks = {{ guard_push = {json.dumps(command)} }}",
+    ]
+
+
+@pytest.mark.parametrize(
+    ("patterns", "skipped_children"),
+    [
+        # The last matching entry decides: `!` carves an exception out of a broader include.
+        (["secrets/**", "!secrets/public.conf"], ["secrets/key"]),
+        # A later positive entry re-includes what an earlier `!` entry excluded.
+        (["secrets/**", "!secrets/**", "secrets/public.conf"], ["secrets/public.conf"]),
+        # A file no entry matches is outside the rule, even when only `!` entries would match it.
+        (["other", "!secrets/**"], ["other"]),
+    ],
+)
+def test_path_rule_pattern_list_last_matching_entry_decides_which_children_are_guard_skipped(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    patterns: list[str],
+    skipped_children: list[str],
+) -> None:
+    home = tmp_path / "home"
+    home.mkdir()
+    monkeypatch.setenv("HOME", str(home))
+    repo_root = tmp_path / "repo"
+    source_root = _write_directory_package(
+        repo_root,
+        path_rule_blocks=[_list_guard_rule(patterns, "exit 100")],
+    )
+    for child in ("secrets/key", "secrets/public.conf", "other"):
+        (source_root / child).parent.mkdir(parents=True, exist_ok=True)
+        (source_root / child).write_text(f"repo {child}\n", encoding="utf-8")
+
+    with _open(_engine(tmp_path, repo_root), tmp_path) as session:
+        assert sorted(unit.identity.child_path for unit in session.view.observations) == sorted(
+            {"secrets/key", "secrets/public.conf", "other"} - set(skipped_children)
+        )
+        assert _skip_labels(session) == ["fixture:app.config (guard_push) (path rule: rule1)"]
+
+
+def test_path_rule_pattern_list_folds_policy_only_into_included_children(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    home = tmp_path / "home"
+    home.mkdir()
+    monkeypatch.setenv("HOME", str(home))
+    repo_root = tmp_path / "repo"
+    source_root = _write_directory_package(
+        repo_root,
+        path_rule_blocks=[['patterns = ["secrets/**", "!secrets/public.conf"]', 'chmod = "600"']],
+    )
+    for child in ("secrets/key", "secrets/public.conf"):
+        (source_root / child).parent.mkdir(parents=True, exist_ok=True)
+        (source_root / child).write_text(f"repo {child}\n", encoding="utf-8")
+
+    with _open(_engine(tmp_path, repo_root), tmp_path) as session:
+        assert {unit.identity.child_path: unit.chmod for unit in session.view.observations} == {
+            "secrets/key": "600",
+            "secrets/public.conf": None,
+        }
+
+
+def test_path_rule_guard_environment_joins_pattern_list_entries_with_newlines(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    home = tmp_path / "home"
+    home.mkdir()
+    monkeypatch.setenv("HOME", str(home))
+    marker = tmp_path / "guard-env"
+    command = f'printf "%s|%s" "$DOTMAN_PATH_RULE" "$DOTMAN_PATH_RULE_PATTERN" > {shlex.quote(str(marker))}'
+    repo_root = tmp_path / "repo"
+    source_root = _write_directory_package(
+        repo_root,
+        path_rule_blocks=[_list_guard_rule(["a/**", "!a/b"], command)],
+    )
+    (source_root / "a").mkdir()
+    (source_root / "a" / "c").write_text("c\n", encoding="utf-8")
+
+    with _open(_engine(tmp_path, repo_root), tmp_path):
+        pass
+
+    assert marker.read_text(encoding="utf-8") == "rule1|a/**\n!a/b"

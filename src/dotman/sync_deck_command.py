@@ -55,7 +55,7 @@ def auxiliary_resolution(kind: str) -> str:
             "guard-skip": "Guard skipped"}[kind]
 
 
-def auxiliary_label(scope: str, kind: str, directions, *, path_rule_pattern: str | None = None,
+def auxiliary_label(scope: str, kind: str, directions, *, path_rule: str | None = None,
                     use_color: bool = False) -> str:
     if use_color:
         if ":" in scope:
@@ -71,8 +71,8 @@ def auxiliary_label(scope: str, kind: str, directions, *, path_rule_pattern: str
         annotations = " ".join(f"({direction}-hooks)" for direction in directions)
     elif kind == "guard-skip":
         annotations = " ".join(f"(guard_{direction})" for direction in directions)
-        if path_rule_pattern is not None:
-            annotations += f" (path rule: {path_rule_pattern})"
+        if path_rule is not None:
+            annotations += f" (path rule: {path_rule})"
     else:
         annotations = ""
     return f"{scope} {annotations}".rstrip()
@@ -280,7 +280,7 @@ class SyncDeckCommandRunner:
 
     def _print_planning_skips(self, guard_skips, no_base_skips) -> None:
         for skip in guard_skips:
-            label = guard_skip_label(skip["identity"], skip["direction"], skip["path_rule_pattern"], use_color=False)
+            label = guard_skip_label(skip["identity"], skip["direction"], skip["path_rule"], use_color=False)
             reason = f": {terminal_safe_line(skip['reason'])}" if skip["reason"] else ""
             print(f"  {dim_when(f'[skipped] {label}', use_color=self._use_color)}")
             print(f"      {dim_when(f'Guard skipped{reason}', use_color=self._use_color)}")
@@ -462,9 +462,9 @@ def dim_when(text: str, *, use_color: bool) -> str:
     return style_text(text, "2") if use_color else text
 
 
-def guard_skip_label(scope: str, direction: str, path_rule_pattern: str | None, *, use_color: bool) -> str:
+def guard_skip_label(scope: str, direction: str, path_rule: str | None, *, use_color: bool) -> str:
     """Guard-skipped work is recessive everywhere: omitted, never actionable."""
-    label = auxiliary_label(scope, "guard-skip", (direction,), path_rule_pattern=path_rule_pattern)
+    label = auxiliary_label(scope, "guard-skip", (direction,), path_rule=path_rule)
     return dim_when(label, use_color=use_color)
 
 
@@ -486,7 +486,7 @@ def no_base_skip_summaries(args, rows) -> list[dict]:
 def guard_skip_summaries(auxiliary) -> list[dict]:
     return [
         {"identity": row.scope, "direction": row.directions[0], "scope_kind": row.guard_skip.scope_kind,
-         "path_rule_pattern": row.guard_skip.path_rule_pattern, "reason": row.guard_skip.reason}
+         "path_rule": row.guard_skip.path_rule, "reason": row.guard_skip.reason}
         for row in auxiliary if row.kind == "guard-skip"
     ]
 

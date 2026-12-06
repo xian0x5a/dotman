@@ -753,10 +753,10 @@ class ProposalSession:
             except GuardPlanningError as exc:
                 # Guard output may contain managed content; report typed command evidence only.
                 scope = GuardSkip(exc.scope_kind, exc.repo_name, exc.package_id, exc.bound_profile,
-                                  exc.target_name, exc.path_rule_pattern).scope_label
-                pattern = f" (path rule: {exc.path_rule_pattern})" if exc.path_rule_pattern is not None else ""
+                                  exc.target_name, exc.path_rule).scope_label
+                rule = f" (path rule: {exc.path_rule})" if exc.path_rule is not None else ""
                 return SessionOpenFailed(Diagnostic(
-                    "planning-failed", f"{scope}{pattern} {exc.hook_name} failed with exit {exc.exit_code}",
+                    "planning-failed", f"{scope}{rule} {exc.hook_name} failed with exit {exc.exit_code}",
                 ), output_line=exc.output_line)
             except PlanningCommandError as exc:
                 return SessionOpenFailed(Diagnostic("planning-failed", str(exc)), output_line=exc.output_line)
