@@ -190,6 +190,7 @@ patterns = ["*.inc"]
 ], ids=['unscanned-one-sided', 'unscanned-guarded', 'scanned-both', 'scanned-push-only'])
 @pytest.mark.parametrize('mechanism,additional,rejected', [
     ('repo-gitignore', 'conf/X', False),
+    ('repo-nested-gitignore', 'conf/sub/X', False),
     ('repo-skip-marker', 'conf/sub/X', False),
     ('ignore-command', 'conf/X', True),
     ('live-only-skip-marker', 'conf/sub/X', True),
@@ -211,6 +212,8 @@ def test_directory_ownership_is_repository_static_in_every_run(
     match mechanism:
         case 'repo-gitignore':
             (repo_conf / '.gitignore').write_text('X\n')
+        case 'repo-nested-gitignore':
+            (repo_conf / 'sub/.gitignore').write_text('X\n')
         case 'repo-skip-marker':
             (repo_conf / 'sub/.dotman-skip').write_bytes(b'')
         case 'ignore-command':
