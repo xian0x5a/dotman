@@ -638,16 +638,16 @@ commands = [
 - Guard order is repository, package, then target, followed by active named Path Rule Guards. Each outcome applies within its declared scope; sibling scopes remain independently eligible.
 - Target guards run before file projection, directory scanning, `ignore.command`, and probe commands. A directory target denied in every direction is not scanned.
 - Exit `0` retains the Guard's directional capability; `100` removes it within
-  that scope; any other non-zero exit aborts planning. One-sided Push and Pull
-  omit work denied by their operation's Guard.
+  that scope and records a planning skip; any other non-zero exit aborts
+  planning. One-sided Push and Pull omit work denied by their operation's Guard.
 - Sync intersects surviving capabilities with configured `sync_policy`.
   A `both` unit with `guard_push` exiting `100` retains pull-only capability.
-  A `push-only` unit with the same outcome has no route and remains a visible,
-  non-approvable diagnostic. It is not a successful planning omission. Such
-  blockers fail no-confirm Sync before mutation; unrelated interactive work may
-  execute, but the diagnostic still makes the result a failure.
-- Neither directional narrowing nor no-route outcomes change Base eligibility,
-  which follows configured policy. Guards cannot enable policy-forbidden flow.
+  A `push-only` unit with the same outcome has no route, and Sync omits it as
+  Push and Pull do. A Guard-skipped row explains every omission, and the run
+  does not fail. To fail loudly instead, exit with a status other than `100`;
+  checks that must still hold at execution belong in `pre_push`/`pre_pull`.
+- Neither directional narrowing nor omission changes Base eligibility, which
+  follows configured policy. Guards cannot enable policy-forbidden flow.
 - Guards use captured pipe I/O, never receive `DOTMAN_NO_CONFIRM`, and may use configured elevation.
 - Each repo, resolved package instance, and target guard runs once per plan build. Guards are not emitted as execution steps or rerun after review or selection.
 - Guard outcomes never change static ownership or hide malformed configuration and ownership conflicts.

@@ -313,6 +313,13 @@ def test_real_direct_dirty_agreement_checkpoints_repository_outcome(
         assert record.payload == FilePresent(b"dirty")
 
 
+def stored_base(tmp_path):
+    from dotman.sync_base_store import SyncBaseStore
+
+    with SyncBaseStore.open(tmp_path / "state/dotman", "main", read_only=True) as store:
+        return store.read(b"main:app.unit")
+
+
 def test_eligibility_cleanup_precedes_guards_but_preview_preserves_base(
     tmp_path, monkeypatch
 ):
@@ -321,6 +328,7 @@ def test_eligibility_cleanup_precedes_guards_but_preview_preserves_base(
     )
     with open_session(engine, preview=False):
         pass
+    assert stored_base(tmp_path) is not None
     manifest = tmp_path / "repo/packages/app/package.toml"
     manifest.write_text(
         manifest.read_text().replace(
@@ -330,9 +338,12 @@ def test_eligibility_cleanup_precedes_guards_but_preview_preserves_base(
     )
     engine = DotmanEngine(engine.config)
     with open_session(engine) as preview:
-        assert preview.view.observations[0].diagnostics[0].code == "no-route"
+        assert preview.view.observations == ()
+    # The Guard omits the unit, yet configured policy alone decides its Base.
+    assert stored_base(tmp_path) is not None
     with open_session(engine, preview=False):
         pass
+    assert stored_base(tmp_path) is None
     manifest.write_text(
         manifest.read_text()
         .replace('sync_policy = "push-only"', 'sync_policy = "both"')
@@ -348,8 +359,6 @@ def test_eligibility_cleanup_precedes_guards_but_preview_preserves_base(
     [
         ("guard_pull", "both", "push-only"),
         ("guard_push", "both", "pull-only"),
-        ("guard_push", "push-only", "no-route"),
-        ("guard_pull", "pull-only", "no-route"),
     ],
 )
 def test_guards_freeze_effective_capability_without_changing_eligibility(
@@ -372,12 +381,39 @@ def test_guards_freeze_effective_capability_without_changing_eligibility(
         unit = session.view.observations[0]
         assert unit.effective_policy == expected
         assert unit.configured_policy == policy
-        assert unit.base.status == (
-            "not-applicable" if policy == "push-only" else "unavailable"
-        )
-        if expected == "no-route":
-            assert unit.state == "observation-failed"
-            assert session.view.rows[0].allowed_commands == ()
+        assert unit.base.status == "unavailable"
+
+
+# Package-level Guards cover every unit of the package, so that case has no peer.
+GUARDED_OUT_UNITS = {
+    "push-only file": ("push-only", '[targets.unit.hooks]\nguard_push = "exit 100"', {"push"}, ["main:app.other"]),
+    "pull-only file": ("pull-only", '[targets.unit.hooks]\nguard_pull = "exit 100"', {"pull"}, ["main:app.other"]),
+    "both with package guards": (
+        "both", '[hooks]\nguard_push = "exit 100"\nguard_pull = "exit 100"', {"push", "pull"}, []),
+}
+
+
+@pytest.mark.parametrize("operation", ["sync", "push", "pull"])
+@pytest.mark.parametrize("case", GUARDED_OUT_UNITS)
+def test_unit_left_without_route_by_guards_is_omitted_without_failing(
+    case, operation, tmp_path, monkeypatch
+):
+    policy, extra, skipped, peers = GUARDED_OUT_UNITS[case]
+    targets = [("unit", policy, b"repo", b"live", extra)]
+    if peers:
+        targets.append(("other", "both", b"repo", b"live", ""))
+    engine = make_engine(tmp_path, monkeypatch, targets)
+    open_operation = {"sync": engine.open_sync_session, "push": engine.open_push_session,
+                      "pull": engine.open_pull_session}[operation]
+    with open_operation(engine.resolve_sync_scope(), preview=False) as session:
+        assert [unit.identity.canonical for unit in session.view.observations] == peers
+        # The Guard-skipped row is all that remains of the unit, for the directions this operation runs.
+        assert not [row for row in session.view.rows
+                    if row.row_id.startswith("main:app.unit") and row.kind != "guard-skip"]
+        guard_rows = [row for row in session.view.rows if row.kind == "guard-skip"]
+        expected = skipped if operation == "sync" else skipped & {operation}
+        assert {direction for row in guard_rows for direction in row.directions} == expected
+        assert session.execute().result.status == "completed"
 
 
 def test_hard_guard_failure_and_interruption_are_typed_and_release_lock(

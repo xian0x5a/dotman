@@ -6,7 +6,9 @@ import shutil
 import tempfile
 import stat
 
+from dotman.ignore import IgnoreMatcher
 from dotman.reconcile import run_basic_reconcile, resolve_editor_additional_sources
+from dotman.sync_directory import excluded_path
 from dotman.templates import discover_template_file_dependencies
 from dotman.execution import directory_synced_file_mode
 from dotman.projection import file_is_executable
@@ -36,12 +38,27 @@ def _present_bytes(payload) -> bytes:
     return payload.content if isinstance(payload, (FilePresent, DirectoryChildPresent)) else b''
 
 
-def freeze_additional_sources(*, metadata, repo_root, primary_paths):
+@dataclass(frozen=True)
+class PrimarySources:
+    """Repository paths that Sync Units own, whatever Guards decided this run."""
+    paths: frozenset[Path]
+    # A directory target left unscanned has no known children, so its tree
+    # counts, minus what its static ignore patterns exclude.
+    unscanned_trees: tuple[tuple[Path, IgnoreMatcher], ...] = ()
+
+    def __contains__(self, path: Path) -> bool:
+        return path in self.paths or any(
+            path.is_relative_to(tree) and not excluded_path(path.relative_to(tree).as_posix(), ignored)
+            for tree, ignored in self.unscanned_trees
+        )
+
+
+def freeze_additional_sources(*, metadata, repo_root, primary_sources: PrimarySources):
     sources = resolve_editor_additional_sources(metadata.additional_source_entries)
     if (metadata.editor.type == 'jinja' or metadata.render_command == 'jinja') and metadata.repo_path.exists():
         sources.extend(discover_template_file_dependencies(metadata.repo_path))
     sources = list(dict.fromkeys(path for path in sources if path != metadata.repo_path))
-    if any(path in primary_paths for path in sources):
+    if any(path in primary_sources for path in sources):
         raise ValueError('An Additional Source cannot be another Sync Unit Primary Source')
     for path in [metadata.repo_path, *sources]:
         path.relative_to(repo_root)

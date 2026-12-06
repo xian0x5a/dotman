@@ -173,17 +173,15 @@ pre_push = "exit 9"
 
 
 @pytest.mark.parametrize('policy,direction', [('push-only', 'push'), ('push-only-delete', 'push'), ('pull-only', 'pull')])
-def test_removed_one_sided_route_is_visible_nonapprovable(tmp_path, monkeypatch, policy, direction):
+def test_removed_one_sided_route_leaves_only_a_nonapprovable_guard_row(tmp_path, monkeypatch, policy, direction):
     engine = make_engine(tmp_path, monkeypatch, [('unit', policy, b'repo', b'live', f'[targets.unit.hooks]\nguard_{direction} = "exit 100"')])
     with open_session(engine) as session:
-        row, guard = session.view.rows
-        assert guard.kind == 'guard-skip'
-        assert row.observation.configured_policy == policy
-        assert row.observation.effective_policy == 'no-route'
-        assert row.observation.base.status == ('unavailable' if policy == 'pull-only' else 'not-applicable')
-        assert row.kind == 'diagnostic'
-        assert row.allowed_commands == ()
-        assert [item.code for item in row.observation.diagnostics] == ['no-route']
+        assert session.view.observations == ()
+        guard, = session.view.rows
+        assert (guard.kind, guard.directions, guard.included) == ('guard-skip', (direction,), False)
+        assert guard.allowed_commands == ()
+        rejected = session.dispatch(SetIncluded(session.view.session_id, session.view.revision, guard.row_id, True))
+        assert isinstance(rejected, CommandRejected)
 
 
 def test_no_confirm_json_executes_auxiliary_work_without_file_output(tmp_path, monkeypatch, capsys):

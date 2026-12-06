@@ -38,9 +38,10 @@ from dotman.sync_repository_apply import (
 )
 
 
-from dotman.sync_editor import AdditionalEdit, EditorCommandFailed, edit_sources, freeze_additional_sources, repository_workspace
+from dotman.sync_editor import AdditionalEdit, EditorCommandFailed, PrimarySources, edit_sources, freeze_additional_sources, repository_workspace
 
 from dotman.sync_path_policy import SyncPathError
+from dotman.ignore import IgnoreMatcher
 
 # "editor" becomes selectable once the Editor saves an outcome for the row.
 ResolutionIntent = Literal["use-repository", "use-live", "merge", "editor"]
@@ -198,6 +199,22 @@ def has_errors(diagnostics: tuple[Diagnostic, ...]) -> bool:
     return any(item.severity == "error" for item in diagnostics)
 
 
+def _primary_sources(resolved_targets, directory_censuses) -> PrimarySources:
+    """Primary Sources from static resolution and every census, never from Guard outcome."""
+    censuses = {identity: census for identity, _item, census, _complete in directory_censuses}
+    paths, unscanned_trees = set(), []
+    for identity, (_item, metadata) in resolved_targets.items():
+        if metadata.probe_command is not None:
+            continue
+        if metadata.target.target_type != "directory":
+            paths.add(metadata.repo_path)
+        elif identity in censuses:
+            paths.update(metadata.repo_path / relative for relative, _failures in censuses[identity].entries if relative)
+        else:
+            unscanned_trees.append((metadata.repo_path, IgnoreMatcher.from_patterns(metadata.ignore_patterns)))
+    return PrimarySources(frozenset(paths), tuple(unscanned_trees))
+
+
 def supports_proposal(unit: Observation) -> bool:
     return (
         unit.state == "drifted" and not has_errors(unit.diagnostics)
@@ -346,6 +363,8 @@ class SessionView:
     allowed_commands: tuple[CommandName, ...]
     topology_diagnostics: tuple[Diagnostic, ...] = ()
     operation: str = "sync"
+    # Opening warnings about omitted units, which have no row to carry them.
+    opening_warnings: tuple[Diagnostic, ...] = ()
     commit_options: tuple[CommitOption, ...] = ()
 
 
@@ -723,6 +742,12 @@ class ProposalSession:
                     else unit
                     for unit in observations
                 )
+                observed_directories = {replace(unit.identity, child_path=None) for unit in observations}
+                session_warnings = observed.warnings + tuple(
+                    replace(failure, message=f"{identity.canonical}: {failure.message}")
+                    for identity, failure in maintenance_failures.items() if identity not in observed_directories
+                )
+                primary_sources = _primary_sources(resolved_inputs[0], observed.directory_censuses)
             except OperationBusy as exc:
                 return SessionOpenFailed(Diagnostic("operation-busy", str(exc)))
             except OperationLockError as exc:
@@ -763,7 +788,7 @@ class ProposalSession:
             session._context = context
             session._command_operation = operation
             session._resolved_inputs = resolved_inputs[0]
-            session._view = replace(session.view, commit_options=tuple(
+            session._view = replace(session.view, opening_warnings=session_warnings, commit_options=tuple(
                 CommitOption(repo, tree.branch, commit) for repo, tree in commit_trees.items()
             ), rows=tuple(
                 replace(row, editor_io=resolved_inputs[0][row.observation.identity][1].editor.io)
@@ -776,8 +801,7 @@ class ProposalSession:
                 item, metadata = resolved_inputs[0][observation.identity]
                 try:
                     session._editor_preimages[observation.identity] = freeze_additional_sources(
-                        metadata=metadata, repo_root=item.repo.root,
-                        primary_paths=tuple(unit.repository_path for unit in observations),
+                        metadata=metadata, repo_root=item.repo.root, primary_sources=primary_sources,
                     )
                 except (ValueError, OSError) as exc:
                     session._editor_input_errors[observation.identity] = str(exc)
@@ -1079,9 +1103,14 @@ class ProposalSession:
                     deletion = blocker is not None and blocker.included and blocker.approved and blocker.proposal is not None and (
                         isinstance(blocker.proposal.primary_source_change, Missing) if repository
                         else any(effect.kind == "delete" for effect in blocker.proposal.publication_effects))
-                    if not deletion:
-                        failures.append(Diagnostic("structural-approval-required" if path in row.observation.managed_children else "structural-conflict",
-                                                   f"{identity.canonical}: requires deletion of {printable_text(path)}"))
+                    if deletion:
+                        continue
+                    message = f"{identity.canonical}: requires deletion of {printable_text(path)}"
+                    if path in row.observation.guard_skipped_children:
+                        failures.append(Diagnostic("structural-guard-skipped", f"{message}, which a Guard skipped"))
+                    else:
+                        failures.append(Diagnostic("structural-approval-required" if path in row.observation.managed_children
+                                                   else "structural-conflict", message))
         return tuple(failures)
 
     def _row_additional(self, row: SessionRow) -> tuple[AdditionalEdit, ...]:

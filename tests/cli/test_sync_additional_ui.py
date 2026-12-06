@@ -46,7 +46,7 @@ def test_batch_selection_and_source_review_use_session_commands():
 
 def test_canonical_json_reports_one_shared_source_and_execution_failure():
     row = additional_row()
-    session = SimpleNamespace(view=SimpleNamespace(rows=(row,), observations=(), commit_options=()))
+    session = SimpleNamespace(view=SimpleNamespace(rows=(row,), observations=(), commit_options=(), opening_warnings=()))
     result = SimpleNamespace(
         units=(), status="execution-failed", diagnostics=(), steps=(), commits=(),
         additional_changes=(SimpleNamespace(
@@ -67,7 +67,7 @@ def test_canonical_json_reports_one_shared_source_and_execution_failure():
 
 def test_table_tracks_canonical_source_rows_added_and_removed():
     async def interact():
-        session = SimpleNamespace(view=SimpleNamespace(rows=(), operation="sync"))
+        session = SimpleNamespace(view=SimpleNamespace(rows=(), operation="sync", opening_warnings=()))
         app = SyncDeckApp(CommandDeck(session, use_color=False))
         async with app.run_test():
             table = app.query_one(WorksetTable)
@@ -89,7 +89,7 @@ def test_plain_output_reports_source_approval_and_result(capsys):
     from dotman.sync_deck_command import SyncDeckCommandRunner
 
     row = additional_row()
-    session = SimpleNamespace(view=SimpleNamespace(rows=(row,), observations=(), commit_options=()))
+    session = SimpleNamespace(view=SimpleNamespace(rows=(row,), observations=(), commit_options=(), opening_warnings=()))
     result = SimpleNamespace(
         units=(), status="previewed", diagnostics=(), steps=(), commits=(),
         additional_changes=(SimpleNamespace(row_id=row.row_id, status="would-apply", diagnostics=()),),
@@ -107,7 +107,7 @@ def test_plain_output_lists_an_additional_source_path_on_one_line_escaped(capsys
     from dotman.sync_deck_command import SyncDeckCommandRunner
 
     row = replace(additional_row(), path=Path("shared\nforged: line\x1b[31m"))
-    session = SimpleNamespace(view=SimpleNamespace(rows=(row,), observations=(), commit_options=()))
+    session = SimpleNamespace(view=SimpleNamespace(rows=(row,), observations=(), commit_options=(), opening_warnings=()))
     result = SimpleNamespace(
         units=(), status="previewed", diagnostics=(), steps=(), commits=(),
         additional_changes=(SimpleNamespace(row_id=row.row_id, status="would-apply", diagnostics=()),),
@@ -123,7 +123,7 @@ def _emit_with_diagnostic(runner, kind, message):
     """Emit one plain Sync result in which `message` is reported as `kind` of diagnostic."""
     args = SimpleNamespace(dry_run=True, no_confirm=False, scopes=[], json_output=False)
     row = additional_row()
-    session = SimpleNamespace(view=SimpleNamespace(rows=(row,), observations=(), commit_options=()))
+    session = SimpleNamespace(view=SimpleNamespace(rows=(row,), observations=(), commit_options=(), opening_warnings=()))
     additional_diagnostics = (SimpleNamespace(code="failed", message=message),) if kind == "entry" else ()
     summary_diagnostics = (SimpleNamespace(code="failed", message=message, severity="error"),) if kind == "summary" else ()
     result = SimpleNamespace(

@@ -307,7 +307,9 @@ class SyncDeckCommandRunner:
         if deck_dismissed and not report:
             # Nothing ran; every entry would only echo a dismissed Deck row as pending.
             print(f":: {term(payload['status'])} — no changes made")
-            print(terminal_safe_text(diagnostic["message"]), file=sys.stderr)
+            # The dismissal reason, then any opening warnings.
+            for item in payload["summary"]["diagnostics"]:
+                print(terminal_safe_text(item["message"]), file=sys.stderr)
             return
         recap = timeline is not None and not report
         timeline_errors = timeline.shown_errors if recap else set()
@@ -397,6 +399,8 @@ class SyncDeckCommandRunner:
             (("approved", summary["approved_units"]), ("repos", summary["repository_changes"])),
             live=summary,
             trailing=(("in-sync", summary["in_sync_units"]),) + ((("skipped", skipped_count),) if skipped_count else ())
+            # A completed run with Guard skips did not converge the omitted scopes.
+            + ((("guard-skipped", summary["guard_skipped_scopes"]),) if summary["guard_skipped_scopes"] else ())
             + ((("commits", summary["commits"]),) if summary["commits"] else ()),
             use_color=self._use_color,
         )
@@ -529,6 +533,7 @@ def sync_document(args, session, result, *, diagnostic=None) -> dict:
                 for row in auxiliary if row.kind == kind]
     outcomes = {unit.identity: unit for unit in result.units} if result else {}
     commits = {item.repo: item for item in result.commits} if result else {}
+    guard_skips = guard_skip_summaries(auxiliary)
     units = []
     in_sync_units = 0
     for observation in view.observations if view else ():
@@ -593,6 +598,7 @@ def sync_document(args, session, result, *, diagnostic=None) -> dict:
         "summary": {
             "sync_units": len(units),
             "in_sync_units": in_sync_units,
+            "guard_skipped_scopes": len(guard_skips),
             "selected_auxiliary": sum(row.included for row in auxiliary),
             "approved_units": sum(unit["approved"] for unit in units),
             "repository_changes": sum(unit["primary_source_change"] is not None for unit in units if unit["selected"]) + sum(row.approved for row in additional),
@@ -600,10 +606,11 @@ def sync_document(args, session, result, *, diagnostic=None) -> dict:
             "commits": sum(item.status == "committed" for item in commits.values()),
             "live_writes": sum(effect["kind"] == "write" for unit in units if unit["selected"] for effect in unit["effects"]),
             **live_counts([effect["kind"] for effect in unit["effects"]] for unit in units if unit["selected"]),
+            # Opening warnings belong to the session, so a run rejected before a result keeps them.
             "diagnostics": ([diagnostic] if diagnostic else []) + [
                 {"code": item.code, "message": item.message, "severity": item.severity}
-                for item in result.diagnostics
-            ] if result else ([diagnostic] if diagnostic else []),
+                for item in (*(view.opening_warnings if view else ()), *(result.diagnostics if result else ()))
+            ],
         },
         "sync_units": units,
         "additional_source_changes": [
@@ -620,7 +627,7 @@ def sync_document(args, session, result, *, diagnostic=None) -> dict:
             }
             for row in additional
         ],
-        "guard_skips": guard_skip_summaries(auxiliary),
+        "guard_skips": guard_skips,
         "no_base_skips": no_base_skip_summaries(args, view.rows if view else ()),
         "probe_work": auxiliary_work("probe"),
         "directory_root_work": auxiliary_work("directory-root"),

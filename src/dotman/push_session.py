@@ -12,8 +12,7 @@ class PushSession(ProposalSession):
 
     @staticmethod
     def _observe(context, scope, **kwargs):
-        return observe_scope(context, scope, directions=("push",),
-                             omit_no_route=True, **kwargs)
+        return observe_scope(context, scope, directions=("push",), **kwargs)
 
     def _prepare_workset(self):
         # Push is opt-out: every drifted Proposal and includable auxiliary row

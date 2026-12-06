@@ -30,6 +30,9 @@ class DirectoryCensus:
     repository_leaves: tuple[str, ...] = ()
     live_leaves: tuple[str, ...] = ()
     unrestricted: bool = False
+    # Paths whose own failure may hide entries below them: the root, a
+    # directory, or an entry census could not classify.
+    opaque_failures: frozenset[str] = frozenset()
 
     @cached_property
     def _leaf_sets(self) -> dict[bool, frozenset[str]]:
@@ -52,6 +55,13 @@ class DirectoryCensus:
         return ancestors + descendants
 
 
+def excluded_path(relative: str, matcher: IgnoreMatcher, *, directory: bool = False) -> bool:
+    """Whether `matcher` excludes `relative` itself or one of its parent directories."""
+    path = Path(relative)
+    return ((matcher.matches_directory(relative) if directory else matcher.matches(relative))
+            or any(matcher.matches_directory(parent.as_posix()) for parent in path.parents if parent != Path('.')))
+
+
 def census_directory(
     metadata: projection.TargetMetadata, *, follow_live_directories: bool,
     selected_paths: tuple[str, ...] = (),
@@ -72,17 +82,12 @@ def census_directory(
         # Names and OS errors may carry undecodable bytes that would crash output.
         entries.setdefault(relative, []).append(CensusFailure(code, printable_text(f"{relative or '.'}: {message}")))
 
-    def excluded(relative: str, matcher: IgnoreMatcher, *, directory: bool = False) -> bool:
-        path = Path(relative)
-        return ((matcher.matches_directory(relative) if directory else matcher.matches(relative))
-                or any(matcher.matches_directory(parent.as_posix()) for parent in path.parents if parent != Path('.')))
-
     def scan(root: Path, *, repository: bool) -> None:
         active: set[tuple[int, int]] = set()
 
         def visit(path: Path, relative: str, *, root_node: bool = False) -> None:
             # An excluded subtree is opaque, and therefore an unmanaged blocker.
-            if relative and excluded(relative, exclusions):
+            if relative and excluded_path(relative, exclusions):
                 leaves[repository].add(relative)
                 return
             try:
@@ -104,7 +109,7 @@ def census_directory(
                         entries.setdefault(relative, [])
                         return
                 directory = stat.S_ISDIR(shape.st_mode)
-                if relative and excluded(relative, exclusions, directory=directory):
+                if relative and excluded_path(relative, exclusions, directory=directory):
                     leaves[repository].add(relative)
                     return
                 if directory:
@@ -173,15 +178,17 @@ def census_directory(
     return DirectoryCensus(tuple(
         (relative, tuple(failures)) for relative, failures in sorted(entries.items())
         if not any(not prefix or relative == prefix or relative.startswith(prefix + '/') for prefix in markers)
-        and not excluded(relative, git)
+        and not excluded_path(relative, git)
         # Exact-child diagnostics can be synthesized after traversal pruning.
-        and not excluded(relative, exclusions)
+        and not excluded_path(relative, exclusions)
         # A directory exclusion must also hide diagnostics on a directory link.
         and not (relative in directories and (git.matches_directory(relative) or exclusions.matches_directory(relative)))
     ), tuple(sorted(leaves[True])), tuple(sorted(leaves[False])),
        # An unresolved ignore command (inspection) may exclude anything.
        not metadata.ignore_patterns and metadata.ignore_command is None and not markers and not git_controls
-       and not any(failures for failures in entries.values()))
+       and not any(failures for failures in entries.values()),
+       frozenset(relative for relative in failures_by_scope
+                 if not relative or relative in directories or relative not in leaves[True] | leaves[False]))
 
 
 def validate_planned_child(metadata: projection.TargetMetadata, relative: str, child: projection.TargetMetadata) -> None:

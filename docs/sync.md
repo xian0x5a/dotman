@@ -26,7 +26,10 @@ Exit 0 retains capability, 100 removes that direction within the Guard's scope,
 and other non-zero exits abort planning. Review and execution never rerun Guards.
 Each removed direction appears once per Guard scope as a dimmed, unselectable
 **Guard skipped** row, e.g. `main (guard_push)`, while the scope's units stay on
-their remaining route.
+their remaining route. A unit left with no route is omitted, as in Push and
+Pull, and never fails the run by itself. Its own census failure still stays
+visible when it may hide entries below it, which could keep a route: a failure
+on the root, a directory, or an entry census could not classify.
 Configured Sync Policy remains the upper bound; narrowing never changes Base
 eligibility (configured `pull-only` or `both`). Observation retains the resolved
 scope order, effective projections, typed endpoint bytes and live mode/link
@@ -57,8 +60,8 @@ failures are warnings, not failed Observations. Endpoint reads and comparison
 commands for different units run concurrently, up to eight at a time (fewer on machines with fewer cores). Base reads
 and acknowledgments stay serial, and results keep target order. An unavailable Base uses the
 normal no-Base resolution rules; explicit Merge remains blocked without a usable Base.
-A Guard-removed route is a visible diagnostic, not permission to use the opposite
-direction. A unit-local failure does not discard unrelated evidence.
+A Guard-removed route is never permission to use the opposite direction. A
+unit-local failure does not discard unrelated evidence.
 
 Base availability describes frozen pre-acknowledgment evidence; a separate
 acknowledgment flag records successful opening-time maintenance.
@@ -156,7 +159,8 @@ or descendant deletion that blocks a writer, including siblings omitted by an
 exact-child selector. Dotman never auto-selects blockers or clears the writer.
 Confirmation is unavailable until this structural closure holds; no-confirm
 execution rejects it before mutation. An ignored, control, or otherwise unmanaged
-blocker produces a typed structural conflict instead. Ready child work uses
+blocker produces a typed structural conflict instead, and a blocker that Guards
+omitted from the run produces `structural-guard-skipped`. Ready child work uses
 normalized relative-path ordering, with prerequisite deletions before dependent
 writers. A completed deletion remains Converged if a later writer fails; any
 checkpoint already saved for that deletion remains intact.
@@ -327,7 +331,11 @@ Each changed Additional Source has one canonical repository-relative row, shared
 by every referencing Proposal. Source Change Review shows the frozen-preimage
 diff and reverse references. Proposal Review lists those references but does not
 duplicate their Approval control. Primary Sources remain exclusive to their
-own Sync Units and cannot also be Additional Sources.
+own Sync Units and cannot also be Additional Sources, even when Guards omit or
+narrow those units. Ownership covers every selected file target and every child
+a directory census found. A directory target left unscanned, because Guards
+denied it in every direction or a one-sided command does not use its policy,
+claims its repository tree minus what its static `ignore.patterns` exclude.
 
 Additional Approval independently authorizes the repository write, even with no
 approved referencing Proposal. New paths start unapproved. Unapproved candidate
@@ -472,7 +480,9 @@ is reviewed and are always dimmed: as unselectable rows in the Command Deck, or,
 without a Deck (no-confirm), above the timeline. No-confirm Sync prints
 no-Base skips in the same place, `[skipped] <identity> (no Base)` with a
 first-review hint, undimmed because they need action. They are never folded
-into the `skipped: N` count.
+into the `skipped: N` count. The summary line counts Guard skips separately as
+`guard-skipped: N`, so a `completed` run with skips does not read as fully
+converged.
 
 `--report` replaces the recap with the full entry log below: every entry with its
 Resolution and effects, skipped work listed rather than counted, unselected
@@ -683,8 +693,8 @@ Additional changes start approved, with no Resolution Intent or Merge.
 Active Probe and retained hook work also start selected and may be excluded.
 Guard exit 100 omits work from Observation, but each omitted scope stays visible
 as unselectable **Guard skipped** auxiliary work so an empty or partial workset
-is explained. Sync shows the same rows but keeps the unit, with its narrowed
-policy or a no-route diagnostic.
+is explained. Sync shows the same rows; it omits a unit only when Guards leave
+it no route, and otherwise keeps the unit with its narrowed policy.
 Unapproval changes provider inputs to their frozen originals and rematerializes
 approved dependants; unapproved dependants stay lazy.
 
