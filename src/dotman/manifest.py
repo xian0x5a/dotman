@@ -606,9 +606,11 @@ def normalize_target_path_rules(
         if normalized_pattern.startswith("/") or ".." in segments:
             raise UsageError(f"package manifest {manifest_path} target '{target_name}' path_rules.{name}.pattern must be relative to the target root")
         if normalized_pattern.endswith("/"):
+            directory = normalized_pattern.rstrip("/")
+            hint = directory if directory.split("/")[-1] == "**" else f"{directory}/**"
             raise UsageError(
                 f"package manifest {manifest_path} target '{target_name}' path_rules.{name}.pattern matches files, "
-                f"not directories; use '{normalized_pattern.rstrip('/')}/**' for every file below it"
+                f"not directories; use '{hint}' for every file below it"
             )
         # Matching compares segments as written, so a segment that path
         # normalization would drop could never match.

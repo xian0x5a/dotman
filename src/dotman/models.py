@@ -2,6 +2,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass, field, replace
 from fnmatch import fnmatchcase
+from functools import cache
 from pathlib import Path, PurePosixPath
 from typing import TYPE_CHECKING, Any, Literal
 
@@ -206,16 +207,20 @@ def target_path_rule_matches(relative_path: str, pattern: str) -> bool:
     is inside `in`, as in Git ignore syntax. A rule never covers the files
     below a directory it names.
     """
-    return _segments_match(PurePosixPath(relative_path).parts, tuple(pattern.split("/")))
+    path, segments = PurePosixPath(relative_path).parts, pattern.split("/")
 
+    # Memoized on positions: without it, each `**` retries every split and
+    # matching costs grow exponentially with the number of `**` segments.
+    @cache
+    def matches(index: int, segment: int) -> bool:
+        if segment == len(segments):
+            return index == len(path)
+        if segments[segment] == "**":
+            trailing = segment == len(segments) - 1
+            return any(matches(start, segment + 1) for start in range(index + trailing, len(path) + 1))
+        return index < len(path) and fnmatchcase(path[index], segments[segment]) and matches(index + 1, segment + 1)
 
-def _segments_match(path: tuple[str, ...], pattern: tuple[str, ...]) -> bool:
-    if not pattern:
-        return not path
-    head, rest = pattern[0], pattern[1:]
-    if head == "**":
-        return any(_segments_match(path[start:], rest) for start in range(0 if rest else 1, len(path) + 1))
-    return bool(path) and fnmatchcase(path[0], head) and _segments_match(path[1:], rest)
+    return matches(0, 0)
 
 
 @dataclass(frozen=True)

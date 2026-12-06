@@ -84,7 +84,8 @@ def test_manifest_errors_name_file_and_field(tmp_path: Path, relative_path: str,
 @pytest.mark.parametrize(
     ("pattern", "expected"),
     [
-        ("in/", r"path_rules\.r\.pattern.*/\*\*"),
+        ("in/", r"path_rules\.r\.pattern.*'in/\*\*'"),
+        ("in/**/", r"path_rules\.r\.pattern.*'in/\*\*'"),
         ("a//b", r"path_rules\.r\.pattern"),
         ("./x", r"path_rules\.r\.pattern"),
         ("a/./b", r"path_rules\.r\.pattern"),

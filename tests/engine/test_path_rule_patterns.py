@@ -37,6 +37,13 @@ from dotman.models import target_path_rule_matches
         ("in/x/y", "in/**", True),
         ("in", "in/**", False),
         ("cache/in/x", "in/**", False),
+        ("a", "**", True),
+        ("a", "**/**", True),
+        # "**" is a wildcard only as a whole segment; elsewhere it acts as "*".
+        ("ab", "**b", True),
+        ("x/ab", "**b", False),
+        # Matching is case-sensitive.
+        ("A", "a", False),
         # Rules match files only: a directory pattern does not cover its children.
         ("x/y", "x", False),
         ("x", "x", True),
