@@ -341,3 +341,24 @@ def test_all_path_rule_work_skipped_cli_reports_pattern_without_execution(
             "reason": "directory disabled",
         }
     ]
+
+
+def test_path_rule_pattern_is_anchored_at_target_root_during_planning(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    home = tmp_path / "home"
+    home.mkdir()
+    monkeypatch.setenv("HOME", str(home))
+    repo_root = tmp_path / "repo"
+    source_root = _write_directory_package(
+        repo_root,
+        path_rule_blocks=[_guard_rule(pattern="in/*", operation="push", command="printf 'disabled\\n'; exit 100")],
+    )
+    for child in ("in/x", "cache/in/x"):
+        (source_root / child).parent.mkdir(parents=True, exist_ok=True)
+        (source_root / child).write_text(f"repo {child}\n", encoding="utf-8")
+
+    with _open(_engine(tmp_path, repo_root), tmp_path) as session:
+        assert [unit.identity.child_path for unit in session.view.observations] == ["cache/in/x"]
+        assert [skip.path_rule_pattern for skip in _guard_skips(session)] == ["in/*"]

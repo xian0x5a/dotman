@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from dataclasses import dataclass, field, replace
+from fnmatch import fnmatchcase
 from pathlib import Path, PurePosixPath
 from typing import TYPE_CHECKING, Any, Literal
 
@@ -197,7 +198,24 @@ class TargetPathRule:
 
 
 def target_path_rule_matches(relative_path: str, pattern: str) -> bool:
-    return PurePosixPath(relative_path).match(pattern)
+    """Whether a Path Rule pattern matches a child file path.
+
+    Patterns are anchored at the target root and match the whole path. `*`,
+    `?` and `[...]` stay within one segment. A `**` segment spans any number of
+    segments, but at least one when it ends the pattern, so `in/**` covers what
+    is inside `in`, as in Git ignore syntax. A rule never covers the files
+    below a directory it names.
+    """
+    return _segments_match(PurePosixPath(relative_path).parts, tuple(pattern.split("/")))
+
+
+def _segments_match(path: tuple[str, ...], pattern: tuple[str, ...]) -> bool:
+    if not pattern:
+        return not path
+    head, rest = pattern[0], pattern[1:]
+    if head == "**":
+        return any(_segments_match(path[start:], rest) for start in range(0 if rest else 1, len(path) + 1))
+    return bool(path) and fnmatchcase(path[0], head) and _segments_match(path[1:], rest)
 
 
 @dataclass(frozen=True)

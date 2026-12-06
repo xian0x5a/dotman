@@ -602,8 +602,18 @@ def normalize_target_path_rules(
             context=f"package manifest {manifest_path} target '{target_name}'",
         )
         normalized_pattern = pattern.replace("\\", "/")
-        if normalized_pattern.startswith("/") or any(part == ".." for part in normalized_pattern.split("/")):
+        segments = normalized_pattern.split("/")
+        if normalized_pattern.startswith("/") or ".." in segments:
             raise UsageError(f"package manifest {manifest_path} target '{target_name}' path_rules.{name}.pattern must be relative to the target root")
+        if normalized_pattern.endswith("/"):
+            raise UsageError(
+                f"package manifest {manifest_path} target '{target_name}' path_rules.{name}.pattern matches files, "
+                f"not directories; use '{normalized_pattern.rstrip('/')}/**' for every file below it"
+            )
+        # Matching compares segments as written, so a segment that path
+        # normalization would drop could never match.
+        if pattern and any(segment in ("", ".") for segment in segments):
+            raise UsageError(f"package manifest {manifest_path} target '{target_name}' path_rules.{name}.pattern must not contain empty or '.' segments")
         priority = val("priority", 0)
         if not isinstance(priority, int) or isinstance(priority, bool):
             raise UsageError(f"package manifest {manifest_path} target '{target_name}' path_rules.{name}.priority must be an integer")

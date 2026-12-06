@@ -5,6 +5,7 @@ from pathlib import Path
 import pytest
 
 from dotman.engine import DotmanEngine
+from dotman.errors import UsageError
 from tests.helpers import write_single_repo_config
 
 VALID_TARGET = '[targets.a]\nsource = "files/a"\npath = "~/a"\n'
@@ -78,6 +79,24 @@ def load_repo(tmp_path: Path, files: dict[str, str]) -> None:
 def test_manifest_errors_name_file_and_field(tmp_path: Path, relative_path: str, text: str, expected: str) -> None:
     with pytest.raises(ValueError, match=expected):
         load_repo(tmp_path, {relative_path: text})
+
+
+@pytest.mark.parametrize(
+    ("pattern", "expected"),
+    [
+        ("in/", r"path_rules\.r\.pattern.*/\*\*"),
+        ("a//b", r"path_rules\.r\.pattern"),
+        ("./x", r"path_rules\.r\.pattern"),
+        ("a/./b", r"path_rules\.r\.pattern"),
+        ("/abs", r"path_rules\.r\.pattern"),
+        ("../x", r"path_rules\.r\.pattern"),
+        ("a/../x", r"path_rules\.r\.pattern"),
+    ],
+)
+def test_path_rule_pattern_rejects_unanchorable_forms(tmp_path: Path, pattern: str, expected: str) -> None:
+    text = VALID_TARGET + f'[targets.a.path_rules.r]\npattern = "{pattern}"\n'
+    with pytest.raises(UsageError, match=expected):
+        load_repo(tmp_path, {PACKAGE: text})
 
 
 def test_profile_ids_may_contain_dots_and_spaces(tmp_path: Path) -> None:
