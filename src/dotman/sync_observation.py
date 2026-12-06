@@ -563,8 +563,10 @@ def observe_scope(
             # those entries stays visible.
             if relative in hiding_failures:
                 visible_failures.add(child_identity)
+        # Full selection keeps an opaque failure visible, so an unselected
+        # blocker carrying one reads as a conflict, never as Guard-skipped.
         guard_skipped_children = tuple(relative for relative, route in routes.items() if route == "no-route" and not (
-            relative in children and children[relative][0] in visible_failures))
+            children[relative][0] in visible_failures if relative in children else relative in census.opaque_failures))
         # A child without a canonical identity can never be approved, so it is not a managed blocker.
         managed_children = tuple(path for path, failures in census.entries
                                  if not failures and _has_canonical_identity(replace(identity, child_path=path))

@@ -410,6 +410,25 @@ def test_exact_writer_selection_names_a_guard_skipped_unselected_blocker_as_such
     assert (destination / "x").read_bytes() == b"old"
 
 
+@pytest.mark.parametrize("selectors", [None, ["main:app.tree/x"]], ids=["full", "exact"])
+def test_opaque_failure_blocker_stays_a_conflict_even_when_a_guard_skips_it(tmp_path, monkeypatch, selectors):
+    import os
+    engine = directory_engine(tmp_path, monkeypatch, policy="push-only",
+                              extra=GUARD_RULE_ON_X.format(direction="push").replace('"x"', '"x/z"'))
+    live = tmp_path / "live/tree"
+    put(tmp_path / "repo/packages/app/tree", "x", b"new")
+    (live / "x").mkdir(parents=True)
+    os.symlink("z", live / "x/z")  # self-loop: checking it fails with ELOOP, so it may hide entries below
+    with open_directory(engine, selectors, preview=False) as session:
+        command(session, SetApproval, "main:app.tree/x", True)
+        rejected = session.execute()
+        assert isinstance(rejected, CommandRejected)
+        # A failed check stays visible however a Guard would route the entry, so selection must not change its class.
+        codes = [item.code for item in rejected.diagnostics]
+        assert "structural-conflict" in codes and "structural-guard-skipped" not in codes
+    assert os.readlink(live / "x/z") == "z"
+
+
 @pytest.mark.parametrize("root_failure", ["regular-file", "unreadable"])
 def test_directory_root_census_failure_stays_visible_when_only_children_have_a_route(tmp_path, monkeypatch, root_failure):
     engine = directory_engine(tmp_path, monkeypatch, policy="push-only", extra='''
