@@ -27,7 +27,7 @@ TARGET_MANIFEST_KEYS = frozenset(
 )
 
 TARGET_PATH_RULE_KEYS = frozenset(
-    {"capture", "chmod", "compare", "editor", "hooks", "pattern", "priority",
+    {"capture", "chmod", "compare", "editor", "hooks", "pattern", "patterns", "priority",
      "preset", "render", "sync_policy"}
 )
 
@@ -591,38 +591,28 @@ def normalize_target_path_rules(
                 raise UsageError(f"package manifest {manifest_path} target '{target_name}' path_rules.{name} uses unknown preset '{preset_name}'")
         def val(key: str, fallback: Any) -> Any:
             return payload[key] if key in payload else (preset_payload.get(key, fallback))
-        pattern = val("pattern", "")
-        if not isinstance(pattern, str):
-            raise UsageError(f"package manifest {manifest_path} target '{target_name}' path_rules.{name}.pattern must be a string")
-        if not pattern.strip() and "pattern" in payload:
-            raise UsageError(f"package manifest {manifest_path} target '{target_name}' path_rules.{name}.pattern must be a non-empty string")
-        validate_printable(
-            pattern,
-            kind=f"path_rules.{name}.pattern",
-            context=f"package manifest {manifest_path} target '{target_name}'",
-        )
-        normalized_pattern = pattern.replace("\\", "/")
-        segments = normalized_pattern.split("/")
-        if normalized_pattern.startswith("/") or ".." in segments:
-            raise UsageError(f"package manifest {manifest_path} target '{target_name}' path_rules.{name}.pattern must be relative to the target root")
-        if normalized_pattern.endswith("/"):
-            directory = normalized_pattern.rstrip("/")
-            hint = directory if directory.split("/")[-1] == "**" else f"{directory}/**"
-            raise UsageError(
-                f"package manifest {manifest_path} target '{target_name}' path_rules.{name}.pattern matches files, "
-                f"not directories; use '{hint}' for every file below it"
-            )
-        # Matching compares segments as written, so a segment that path
-        # normalization would drop could never match.
-        if pattern and any(segment in ("", ".") for segment in segments):
-            raise UsageError(f"package manifest {manifest_path} target '{target_name}' path_rules.{name}.pattern must not contain empty or '.' segments")
+        rule_context = f"package manifest {manifest_path} target '{target_name}' path_rules.{name}"
+        # Field errors read `target 't' path_rules.r.render ...`, like the
+        # patterns/priority/chmod errors.
+        target_context, rule_key = f"package manifest {manifest_path} target '{target_name}'", f"path_rules.{name}"
+        if "pattern" in payload and "patterns" in payload:
+            raise UsageError(f"{rule_context} sets both pattern and patterns; use patterns for a list")
+        if "pattern" in payload:
+            pattern = payload["pattern"]
+            if not isinstance(pattern, str):
+                raise UsageError(f"{rule_context}.pattern must be a string")
+            patterns = (normalize_path_rule_pattern(pattern, context=target_context, key=f"{rule_key}.pattern"),)
+        elif "patterns" in payload:
+            entries = payload["patterns"]
+            if not isinstance(entries, list) or not entries:
+                raise UsageError(f"{rule_context}.patterns must be a non-empty list of strings")
+            patterns = tuple(normalize_path_rule_pattern(entry, context=target_context, key=f"{rule_key}.patterns") for entry in entries)
+        else:
+            # A rule that only refines an inherited rule of the same name.
+            patterns = ()
         priority = val("priority", 0)
         if not isinstance(priority, int) or isinstance(priority, bool):
             raise UsageError(f"package manifest {manifest_path} target '{target_name}' path_rules.{name}.priority must be an integer")
-        rule_context = f"package manifest {manifest_path} target '{target_name}' path_rules.{name}"
-        # Field errors read `target 't' path_rules.r.render ...`, like the
-        # pattern/priority/chmod errors above.
-        target_context, rule_key = f"package manifest {manifest_path} target '{target_name}'", f"path_rules.{name}"
         render = normalize_projection(val("render", inherited_render), context=target_context, key=f"{rule_key}.render", default=inherited_render, builtins=("raw", "jinja"))
         capture = normalize_projection(val("capture", inherited_capture), context=target_context, key=f"{rule_key}.capture", default=inherited_capture, builtins=("raw", "patch"))
         compare_payload = merge_preset_compare(
@@ -647,7 +637,7 @@ def normalize_target_path_rules(
                                                      key=f"{rule_key}.sync_policy", allowed=VALID_SYNC_POLICY_VALUES)
         hooks = normalize_path_rule_hooks(payload.get("hooks"), manifest_path=manifest_path, target_name=target_name, rule_index=name,
                                           default_command_elevation=default_command_elevation)
-        rules.append(TargetPathRule(name=name, pattern=normalized_pattern, priority=priority, chmod=chmod,
+        rules.append(TargetPathRule(name=name, patterns=patterns, priority=priority, chmod=chmod,
                                     render=render, capture=capture, compare_repo=compare_repo, compare_live=compare_live,
                                     editor=editor, sync_policy=sync_policy,
                                     additional_sources=editor.additional_sources,
@@ -658,10 +648,40 @@ def normalize_target_path_rules(
                                     compare_live_explicit=("live" in compare_payload),
                                     editor_explicit=("editor" in payload or "editor" in preset_payload),
                                     priority_explicit=("priority" in payload or "priority" in preset_payload),
-                                    pattern_explicit=("pattern" in payload or "pattern" in preset_payload),
+                                    patterns_explicit=("pattern" in payload or "patterns" in payload),
                                     sync_policy_explicit=("sync_policy" in payload or "sync_policy" in preset_payload),
                                     hooks=hooks))
     return tuple(sorted(rules, key=lambda rule: (rule.priority, rule.name)))
+
+
+def normalize_path_rule_pattern(entry: Any, *, context: str, key: str) -> str:
+    """One Path Rule entry in stored form, with `\\` as `/`; a leading `!` excludes.
+
+    Entries match files only, anchored at the target root (see
+    `target_path_rule_matches`), so forms that could never match a file path
+    are refused here instead of silently selecting nothing.
+    """
+    if not isinstance(entry, str):
+        raise UsageError(f"{context} {key} entries must be strings")
+    validate_printable(entry, kind=f"{key} entry", context=context)
+    normalized = entry.replace("\\", "/")
+    pattern = normalized.removeprefix("!")
+    exclusion = normalized[: len(normalized) - len(pattern)]
+    field = f"{context} {key} entry '{entry}'"
+    if not pattern.strip():
+        raise UsageError(f"{field} must have a pattern")
+    segments = pattern.split("/")
+    if pattern.startswith("/") or ".." in segments:
+        raise UsageError(f"{field} must be relative to the target root")
+    if pattern.endswith("/"):
+        directory = pattern.rstrip("/")
+        hint = exclusion + (directory if directory.split("/")[-1] == "**" else f"{directory}/**")
+        raise UsageError(f"{field} matches files, not directories; use '{hint}' for every file below it")
+    # Matching compares segments as written, so a segment that path
+    # normalization would drop could never match.
+    if any(segment in ("", ".") for segment in segments):
+        raise UsageError(f"{field} must not contain empty or '.' segments")
+    return normalized
 
 
 
@@ -920,7 +940,7 @@ def merge_path_rule_specs(base: TargetPathRule, override: TargetPathRule) -> Tar
     hooks = dict(base.hooks or {})
     hooks.update(override.hooks or {})
     return TargetPathRule(
-        name=override.name, pattern=override.pattern if override.pattern_explicit else base.pattern,
+        name=override.name, patterns=override.patterns if override.patterns_explicit else base.patterns,
         priority=override.priority if override.priority_explicit else base.priority,
         chmod=override.chmod if override.chmod is not None else base.chmod,
         render=override.render if override.render_explicit else base.render,
@@ -936,7 +956,7 @@ def merge_path_rule_specs(base: TargetPathRule, override: TargetPathRule) -> Tar
         compare_live_explicit=base.compare_live_explicit or override.compare_live_explicit,
         editor_explicit=base.editor_explicit or override.editor_explicit,
         priority_explicit=base.priority_explicit or override.priority_explicit,
-        pattern_explicit=base.pattern_explicit or override.pattern_explicit,
+        patterns_explicit=base.patterns_explicit or override.patterns_explicit,
         sync_policy_explicit=base.sync_policy_explicit or override.sync_policy_explicit,
         hooks=hooks,
     )
@@ -1079,8 +1099,12 @@ def _validate_resolved_package(package: PackageSpec, *, repo_name: str) -> Packa
         validate_probe_target_config(repo_name=repo_name, package=package, target=target)
         target_label = repo_qualified_target_text(repo_name=repo_name, package_id=package.id, target_name=target.name)
         for rule in target.path_rules:
-            if not rule.pattern.strip():
-                raise UsageError(f'target "{target_label}" path rule \'{rule.name}\' must define pattern')
+            # Inheritance can split a rule's entries across manifests, so only
+            # the merged list must select something.
+            if not rule.patterns:
+                raise UsageError(f'target "{target_label}" path rule \'{rule.name}\' must define pattern or patterns')
+            if all(entry.startswith("!") for entry in rule.patterns):
+                raise UsageError(f'target "{target_label}" path rule \'{rule.name}\' has only \'!\' entries, which select no files')
         # Extends can split a valid combination across manifests, so only the
         # merged target is checked. Path Rules refine children, so planning
         # checks them per child once overlapping rules are folded together.

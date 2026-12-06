@@ -753,7 +753,7 @@ def without_colors(text: Text) -> Text:
 
 def auxiliary_row_label(row: AuxiliaryRow, *, use_color: bool) -> str:
     if row.guard_skip is not None:
-        return guard_skip_label(row.scope, row.directions[0], row.guard_skip.path_rule_pattern, use_color=use_color)
+        return guard_skip_label(row.scope, row.directions[0], row.guard_skip.path_rule, use_color=use_color)
     return auxiliary_label(row.scope, row.kind, row.directions, use_color=use_color)
 
 

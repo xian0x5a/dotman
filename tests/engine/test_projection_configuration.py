@@ -175,14 +175,14 @@ def test_multi_parent_named_path_rule_inheritance_preserves_and_overrides_explic
     )
     merged = merge_target_specs(parent_a.targets["config"], parent_b.targets["config"])
     rule = merged.path_rules[0]
-    assert rule.pattern == "*.md"
+    assert rule.patterns == ("*.md",)
     assert rule.priority == 2
     assert rule.render == "jinja"
     assert rule.capture == "patch"
 
     explicit = target({"pattern": "*.txt", "priority": 9})
     merged_explicit = merge_target_specs(merged, explicit)
-    assert merged_explicit.path_rules[0].pattern == "*.txt"
+    assert merged_explicit.path_rules[0].patterns == ("*.txt",)
     assert merged_explicit.path_rules[0].priority == 9
 
 
@@ -241,7 +241,7 @@ type = "directory"
     resolved = engine_obj.repos["r"].resolve_package("child")
     rule = resolved.targets["config"].path_rules[0]
 
-    assert rule.pattern == "*.md"
+    assert rule.patterns == ("*.md",)
     assert rule.priority == 7
     assert rule.render == "jinja"
 

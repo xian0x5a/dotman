@@ -38,7 +38,7 @@ def guard_skip_rows(skips: tuple[tuple[str, GuardSkip], ...]) -> tuple[Auxiliary
     return tuple(
         AuxiliaryRow(
             f"{skip.scope_label} (guard_{direction})"
-            + (f" (path rule: {skip.path_rule_pattern})" if skip.path_rule_pattern is not None else ""),
+            + (f" (path rule: {skip.path_rule})" if skip.path_rule is not None else ""),
             "guard-skip", False, skip.scope_label, (direction,), allowed_commands=(), guard_skip=skip,
         )
         for direction, skip in skips

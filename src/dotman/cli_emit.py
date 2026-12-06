@@ -1008,7 +1008,7 @@ def _structured_error_fields(error: Any, *, use_color: bool) -> list[tuple[str, 
     package_id = _error_attribute(error, "package_id")
     bound_profile = _error_attribute(error, "bound_profile")
     target_name = _error_attribute(error, "target_name")
-    path_rule_pattern = _error_attribute(error, "path_rule_pattern")
+    path_rule = _error_attribute(error, "path_rule")
     if scope_kind == "repo" and repo_name is not None:
         fields.append(("repo:", terminal_safe_line(repo_name)))
     elif scope_kind in {"package", "target", "path_rule"} and repo_name is not None and package_id is not None:
@@ -1024,9 +1024,9 @@ def _structured_error_fields(error: Any, *, use_color: bool) -> list[tuple[str, 
                 ),
             )
         )
-        if path_rule_pattern is not None:
-            # Patterns are authored and must be printable at load, so this prints as written.
-            fields.append(("path rule:", path_rule_pattern))
+        if path_rule is not None:
+            # Rule names allow only letters, digits, '_' and '-', so this prints as written.
+            fields.append(("path rule:", path_rule))
     else:
         package_repo = _error_attribute(error, "package_repo")
         if package_repo is not None and package_id is not None:

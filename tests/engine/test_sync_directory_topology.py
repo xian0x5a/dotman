@@ -369,7 +369,7 @@ def test_child_left_without_route_by_path_rule_guard_is_omitted(tmp_path, monkey
     with open_directory(engine, preview=False) as session:
         assert [unit.identity.canonical for unit in session.view.observations] == ["main:app.tree/y"]
         assert [(row.kind, row.row_id) for row in session.view.rows if row.kind != "drift"] == [
-            ("guard-skip", f"main:app.tree (guard_{direction}) (path rule: x)")]
+            ("guard-skip", f"main:app.tree (guard_{direction}) (path rule: guarded)")]
         command(session, SetApproval, "main:app.tree/y", True)
         assert session.execute().result.status == "completed"
     assert not (tmp_path / destination / "tree/x").exists()

@@ -705,7 +705,7 @@ def test_push_cli_run_noop_hook_only_plan_soft_skips_guard_in_json(
     assert payload["stages"] == []
     assert payload["guard_skips"] == [{
         "identity": "fixture:app", "direction": "push", "scope_kind": "package",
-        "path_rule_pattern": None, "reason": "guard push",
+        "path_rule": None, "reason": "guard push",
     }]
     assert not (home / ".config" / "app" / "config.txt").exists()
 

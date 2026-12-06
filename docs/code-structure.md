@@ -81,7 +81,7 @@ Current responsibility split:
 - `planning_guards.py` — repo/package-instance/target/path-rule planning eligibility and guard diagnostics
 - `collisions.py` — tracked-target winner resolution and conflict checks
 - `printable.py` — the `str.isprintable()` rule in one place. `validate_printable` rejects authored identity at load
-  (names, target `source` and `path`, path rule `pattern`s, `additional_sources` entries, a repo `path`), and that
+  (names, target `source` and `path`, path rule `pattern`/`patterns` entries, `additional_sources` entries, a repo `path`), and that
   identity prints as written afterwards. It takes an optional `hint` for the refusal (`add` uses it). Four escapes
   show text from outside dotman, where it enters output. `printable_text` is injective (backslash doubled) for Sync
   identity stand-ins; `terminal_safe_line` escapes every unprintable character, tab and newline included, for outside

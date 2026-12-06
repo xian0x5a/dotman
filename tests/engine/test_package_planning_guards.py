@@ -330,7 +330,7 @@ def test_guard_skip_json_is_structured_and_omits_command_text(
             "identity": "fixture:app",
             "direction": "push",
             "scope_kind": "package",
-            "path_rule_pattern": None,
+            "path_rule": None,
             "reason": "json reason",
         }
     ]

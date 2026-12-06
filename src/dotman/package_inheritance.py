@@ -16,6 +16,7 @@ from dotman.manifest import (
     build_target_spec,
     normalize_additional_sources,
     normalize_hook_command_specs,
+    normalize_path_rule_pattern,
     normalize_target_path_rules,
 )
 from dotman.models import (
@@ -28,7 +29,7 @@ from dotman.models import (
     TargetSpec,
 )
 
-AppendKind = Literal["strings", "commands", "sources"]
+AppendKind = Literal["strings", "commands", "sources", "path_rule_patterns"]
 
 
 @dataclass(frozen=True)
@@ -105,7 +106,9 @@ MANIFEST_FIELDS: dict[type, ManifestTable] = {
         "on_demand": _field("on_demand"),
     },
     TargetPathRule: {
-        "pattern": _field("pattern", "pattern_explicit"),
+        # Either key sets the whole list; append adds entries that win over it.
+        "pattern": _field("patterns", "patterns_explicit"),
+        "patterns": _field("patterns", "patterns_explicit", append="path_rule_patterns"),
         "priority": _field("priority", "priority_explicit"),
         "chmod": _field("chmod"),
         "render": _field("render", "render_explicit"),
@@ -239,6 +242,10 @@ class _Append:
                 raise self.context.error(f"append target '{path}' must contain only strings")
             # An unset list (None) has no inherited entries; appending starts from empty.
             return replace(owner, **{manifest_field.model_field: (*(current or ()), *values)})
+        if manifest_field.append == "path_rule_patterns":
+            context = f"package manifest {self.context.manifest_path}: append"
+            appended = (normalize_path_rule_pattern(entry, context=context, key=path) for entry in self._require_list(path))
+            return replace(owner, patterns=(*current, *appended))
         raise self.context.error(f"append target '{path}' is not a list")
 
     def table(self, owner: Any, table: ManifestTable, parent: Any, path: str) -> Any:

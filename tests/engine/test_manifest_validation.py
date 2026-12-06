@@ -100,5 +100,30 @@ def test_path_rule_pattern_rejects_unanchorable_forms(tmp_path: Path, pattern: s
         load_repo(tmp_path, {PACKAGE: text})
 
 
+@pytest.mark.parametrize(
+    ("rule_lines", "expected"),
+    [
+        ('pattern = "x"\npatterns = ["y"]', r"path_rules\.r.*pattern.*patterns"),
+        ("patterns = []", r"path_rules\.r\.patterns"),
+        ('patterns = "x"', r"path_rules\.r\.patterns"),
+        ("patterns = [1]", r"path_rules\.r\.patterns"),
+        ('patterns = ["a", "!"]', r"path_rules\.r\.patterns"),
+        ('patterns = ["a", "!in/"]', r"path_rules\.r\.patterns.*'!in/\*\*'"),
+        ('patterns = ["a", "!../x"]', r"path_rules\.r\.patterns"),
+        ('pattern = "!x"', r"path rule 'r' has only '!' entries"),
+        ('patterns = ["!a", "!b"]', r"path rule 'r' has only '!' entries"),
+    ],
+)
+def test_path_rule_pattern_lists_reject_invalid_forms(tmp_path: Path, rule_lines: str, expected: str) -> None:
+    text = VALID_TARGET + f"[targets.a.path_rules.r]\n{rule_lines}\n"
+    with pytest.raises(UsageError, match=expected):
+        load_repo(tmp_path, {PACKAGE: text})
+
+
+@pytest.mark.parametrize("rule_lines", ['pattern = "x"', 'patterns = ["x"]', 'patterns = ["a/**", "!a/b", "a/b/c"]'])
+def test_path_rule_pattern_lists_accept_valid_forms(tmp_path: Path, rule_lines: str) -> None:
+    load_repo(tmp_path, {PACKAGE: VALID_TARGET + f"[targets.a.path_rules.r]\n{rule_lines}\n"})
+
+
 def test_profile_ids_may_contain_dots_and_spaces(tmp_path: Path) -> None:
     load_repo(tmp_path, {"profiles/work.v2.toml": '[vars]\nname = "work"\n', "profiles/my laptop.toml": "", "groups/g.toml": 'members = ["p"]\ndescription = "all"\n'})
