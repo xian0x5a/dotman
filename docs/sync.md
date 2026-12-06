@@ -163,7 +163,9 @@ exact-child selector. Dotman never auto-selects blockers or clears the writer.
 Confirmation is unavailable until this structural closure holds; no-confirm
 execution rejects it before mutation. An ignored, control, or otherwise unmanaged
 blocker produces a typed structural conflict instead, and a blocker that Guards
-omitted from the run produces `structural-guard-skipped`. Ready child work uses
+omitted from the run produces `structural-guard-skipped`. Path Rule Guards
+classify an unselected blocker as they would under full selection, so approving
+it is never suggested when a Guard would skip it. Ready child work uses
 normalized relative-path ordering, with prerequisite deletions before dependent
 writers. A completed deletion remains Converged if a later writer fails; any
 checkpoint already saved for that deletion remains intact.

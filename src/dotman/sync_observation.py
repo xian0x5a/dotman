@@ -523,10 +523,22 @@ def observe_scope(
                     and all(identity in admitted[direction] for direction in configured_directions)
                     and not any((rule.hooks or {}).get("guard_push") or (rule.hooks or {}).get("guard_pull") for rule in metadata.path_rules))
         directory_censuses.append((identity, item, census, complete))
+        # An exact selection leaves a structural blocker without a row, but
+        # whether Guards skip it decides what its conflict asks of the user, so
+        # Guards classify it as they would under full selection.
+        census_paths = {path for path, _failures in census.entries}
+        unselected_blockers = {
+            blocker: child_metadata(metadata, blocker)
+            for relative in children for repository in (True, False)
+            for blocker in census.blockers(relative, repository=repository)
+            if blocker not in children and blocker in census_paths
+        }
+        classified = {relative: child for relative, (_child_identity, child, _failures) in children.items()} | {
+            blocker: child for blocker, child in unselected_blockers.items() if participates(child)}
         child_admitted = {}
         for direction in ("push", "pull"):
             candidates = {
-                relative for relative, (_child, child, _failures) in children.items()
+                relative for relative, child in classified.items()
                 if identity in admitted[direction] and sync_policy_allows_operation(
                     resolve_sync_policy(package=child.package, target=child.target), operation=direction)
             }
@@ -538,17 +550,21 @@ def observe_scope(
                 bound_profile=identity.bound_profile, target_name=identity.target_name,
             )
             guard_skips.extend((direction, skip) for skip in child_skips)
+        routes = {
+            relative: _effective_policy(resolve_sync_policy(package=child.package, target=child.target),
+                                        relative in child_admitted["push"], relative in child_admitted["pull"])
+            for relative, child in classified.items()
+        }
         for relative, (child_identity, child, failures) in children.items():
-            configured = resolve_sync_policy(package=child.package, target=child.target)
-            child_policies[child_identity] = _effective_policy(configured, relative in child_admitted["push"], relative in child_admitted["pull"])
+            child_policies[child_identity] = routes[relative]
             child_failures[child_identity] = failures
             # A node can lack a route (its policy is outside this command, or Guards
             # removed it) while entries below it keep one, so a failure that hid
             # those entries stays visible.
             if relative in hiding_failures:
                 visible_failures.add(child_identity)
-        guard_skipped_children = tuple(relative for relative, (child_identity, _child, _failures) in children.items()
-                                       if child_policies[child_identity] == "no-route" and child_identity not in visible_failures)
+        guard_skipped_children = tuple(relative for relative, route in routes.items() if route == "no-route" and not (
+            relative in children and children[relative][0] in visible_failures))
         # A child without a canonical identity can never be approved, so it is not a managed blocker.
         managed_children = tuple(path for path, failures in census.entries
                                  if not failures and _has_canonical_identity(replace(identity, child_path=path))
