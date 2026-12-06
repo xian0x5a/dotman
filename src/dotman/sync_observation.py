@@ -578,10 +578,12 @@ def observe_scope(
                 # An established store must be validated, never mistaken for
                 # absence; only an unversioned one reads as absent until a real
                 # run replaces it.
-                # Only eligible units can acknowledge; ineligible-only repos
-                # must not create storage they will never use.
+                # Only eligible units with a route can acknowledge; ineligible-only
+                # repos and failures kept on nodes without a route must not create
+                # storage they will never use.
                 needs_store = not preview and any(
-                    unit.eligible for unit_identity, unit in units.items() if unit_identity.repo == identity.repo
+                    unit.eligible and effective_policy(unit_identity, inputs[unit_identity][1]) != "no-route"
+                    for unit_identity, unit in units.items() if unit_identity.repo == identity.repo
                 )
                 established = _base_store_exists(context, item)
                 if needs_store or established:

@@ -493,35 +493,59 @@ sync_policy = "{child_policy}"
 '''
 
 
-@pytest.mark.parametrize("operation,failing_side,failing_node", [
-    ("pull", "live", "in"),
-    ("pull", "live", "."),
-    ("push", "repository", "in"),
-    ("sync", "live", "in"),
-    ("sync", "live", "."),
-])
-def test_failed_scan_node_outside_the_command_policy_is_still_reported_failed(
-        tmp_path, monkeypatch, operation, failing_side, failing_node):
-    # Children that exist only behind the failure can't inherit it, so the failure node must surface itself.
+def one_sided_engine_with_hidden_children(tmp_path, monkeypatch, operation, failing_node, link_kind):
+    """Pull/Push over a directory whose own policy is outside the command, with a failing node only on the scanned side.
+
+    The failing node is a link the census cannot follow: to a real directory (refused by the default
+    directory-symlink mode) or to itself (stat raises ELOOP). Its would-be children exist only behind it.
+    """
     own_policy, child_policy = ("push-only", "pull-only") if operation == "pull" else ("pull-only", "push-only")
-    if operation == "sync":
-        own_policy = "both"
     engine = directory_engine(tmp_path, monkeypatch, policy=own_policy,
                               extra=ONE_SIDED_WITH_OPPOSITE_CHILD_RULE.format(child_policy=child_policy))
-    tree = tmp_path / ("live/tree" if failing_side == "live" else "repo/packages/app/tree")
-    hidden = tmp_path / "hidden"
-    put(hidden, "new.txt")
-    if failing_node == ".":
-        tree.parent.mkdir(parents=True, exist_ok=True)
-        tree.symlink_to(hidden, target_is_directory=True)
-        expected = "main:app.tree"
+    tree = tmp_path / ("live/tree" if operation == "pull" else "repo/packages/app/tree")
+    node = tree if failing_node == "." else tree / "in"
+    node.parent.mkdir(parents=True, exist_ok=True)
+    if link_kind == "loop":
+        node.symlink_to(node)
     else:
-        tree.mkdir(parents=True)
-        (tree / "in").symlink_to(hidden, target_is_directory=True)
-        expected = "main:app.tree/in"
-    scope = engine.resolve_sync_scope()
-    opener = {"pull": engine.open_pull_session, "push": engine.open_push_session,
-              "sync": lambda scope: engine.open_sync_session(scope, preview=True)}[operation]
-    with opener(scope) as session:
+        put(tmp_path / "hidden", "new.txt")
+        node.symlink_to(tmp_path / "hidden", target_is_directory=True)
+    return engine, "main:app.tree" if failing_node == "." else "main:app.tree/in"
+
+
+def open_one_sided(engine, operation, *, preview=True):
+    opener = engine.open_pull_session if operation == "pull" else engine.open_push_session
+    return opener(engine.resolve_sync_scope(), preview=preview)
+
+
+@pytest.mark.parametrize("link_kind", ["directory-symlink", "loop"])
+@pytest.mark.parametrize("failing_node", [".", "in"])
+@pytest.mark.parametrize("operation", ["pull", "push"])
+def test_failed_scan_node_outside_the_command_policy_is_still_reported_failed(
+        tmp_path, monkeypatch, operation, failing_node, link_kind):
+    # Children that exist only behind the failure can't inherit it, so the failure node must surface itself.
+    engine, expected = one_sided_engine_with_hidden_children(tmp_path, monkeypatch, operation, failing_node, link_kind)
+    with open_one_sided(engine, operation) as session:
         failed = [unit.identity.canonical for unit in session.view.observations if unit.state == "observation-failed"]
         assert failed == [expected], session.view.observations
+
+
+def test_kept_failure_on_a_node_without_a_route_creates_no_base_store(tmp_path, monkeypatch):
+    from dotman.sync_base_store import LAYOUT_FILE_NAME, LOCK_FILE_NAME
+    engine, expected = one_sided_engine_with_hidden_children(tmp_path, monkeypatch, "push", "in", "directory-symlink")
+    with open_one_sided(engine, "push", preview=False) as session:
+        assert [unit.identity.canonical for unit in session.view.observations if unit.state == "observation-failed"] == [expected]
+    state = tmp_path / "state/dotman/repos/main"
+    stored = {path.name for path in state.iterdir()} if state.exists() else set()
+    assert not {LAYOUT_FILE_NAME, LOCK_FILE_NAME} & stored
+
+
+@pytest.mark.parametrize("operation", ["pull", "push"])
+def test_classified_non_directory_entry_outside_the_command_policy_is_left_out(tmp_path, monkeypatch, operation):
+    import os
+    engine, _ = one_sided_engine_with_hidden_children(tmp_path, monkeypatch, operation, "in", "directory-symlink")
+    tree = tmp_path / ("live/tree" if operation == "pull" else "repo/packages/app/tree")
+    (tree / "in").unlink()
+    os.mkfifo(tree / "in")
+    with open_one_sided(engine, operation) as session:
+        assert session.view.observations == ()

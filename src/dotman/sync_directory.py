@@ -74,6 +74,9 @@ def census_directory(
     entries: dict[str, list[CensusFailure]] = {}
     markers: set[str] = set()
     directories: set[str] = set()
+    # Entries whose shape the census could not determine, such as a link whose
+    # referent cannot be read; they may hide entries below them.
+    unclassified: set[str] = set()
     git_controls = list(metadata.gitignore.controls) if metadata.gitignore else []
     leaves = {True: set(), False: set()}
     exclusions = IgnoreMatcher.from_patterns(metadata.ignore_patterns)
@@ -97,16 +100,19 @@ def census_directory(
                     leaves[repository].add(relative)
                 if link:
                     if repository:
-                        # Classify link shape for directory-only exclusions, but
-                        # never descend or read its referent as repository payload.
                         failure(relative, 'repository-symlink', 'repository entry must not be a symlink')
-                        if path.is_dir():
-                            directories.add(relative)
-                        return
                     try:
                         shape = path.stat()
                     except FileNotFoundError:
                         entries.setdefault(relative, [])
+                        return
+                    if repository:
+                        # Classify link shape for directory-only exclusions, but
+                        # never descend or read its referent as repository payload.
+                        # stat(), unlike Path.is_dir(), reports an unreadable or
+                        # looping referent on every supported Python version.
+                        if stat.S_ISDIR(shape.st_mode):
+                            directories.add(relative)
                         return
                 directory = stat.S_ISDIR(shape.st_mode)
                 if relative and excluded_path(relative, exclusions, directory=directory):
@@ -157,6 +163,7 @@ def census_directory(
                 # A missing endpoint contributes no path; the opposite tree may.
                 return
             except OSError as exc:
+                unclassified.add(relative)
                 failure(relative, 'census-failed', str(exc))
 
         visit(root, '', root_node=True)
@@ -188,7 +195,8 @@ def census_directory(
        not metadata.ignore_patterns and metadata.ignore_command is None and not markers and not git_controls
        and not any(failures for failures in entries.values()),
        frozenset(relative for relative in failures_by_scope
-                 if not relative or relative in directories or relative not in leaves[True] | leaves[False]))
+                 if not relative or relative in directories or relative in unclassified
+                 or relative not in leaves[True] | leaves[False]))
 
 
 def validate_planned_child(metadata: projection.TargetMetadata, relative: str, child: projection.TargetMetadata) -> None:
