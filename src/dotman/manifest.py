@@ -1104,9 +1104,7 @@ def _validate_resolved_package(package: PackageSpec, *, repo_name: str) -> Packa
             if not rule.patterns:
                 raise UsageError(f'target "{target_label}" path rule \'{rule.name}\' must define pattern or patterns')
             if all(entry.startswith("!") for entry in rule.patterns):
-                raise UsageError(
-                    f'target "{target_label}" path_rules.{rule.name}.patterns has only \'!\' entries, which select no files'
-                )
+                raise UsageError(f'target "{target_label}" path rule \'{rule.name}\' has only \'!\' entries, which select no files')
         # Extends can split a valid combination across manifests, so only the
         # merged target is checked. Path Rules refine children, so planning
         # checks them per child once overlapping rules are folded together.

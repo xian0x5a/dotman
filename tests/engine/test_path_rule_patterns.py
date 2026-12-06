@@ -120,5 +120,5 @@ def test_all_negative_pattern_list_is_judged_after_inheritance_merge(tmp_path: P
 
 def test_pattern_list_left_all_negative_after_inheritance_merge_is_rejected(tmp_path: Path) -> None:
     child = '[targets.t.path_rules.r]\npatterns = ["!a/x"]\n'
-    with pytest.raises(UsageError, match=r"path_rules\.r\.patterns"):
+    with pytest.raises(UsageError, match=r"path rule 'r' has only '!' entries"):
         chmods(tmp_path, child, ["a/x"])

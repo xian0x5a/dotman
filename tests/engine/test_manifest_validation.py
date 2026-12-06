@@ -110,8 +110,8 @@ def test_path_rule_pattern_rejects_unanchorable_forms(tmp_path: Path, pattern: s
         ('patterns = ["a", "!"]', r"path_rules\.r\.patterns"),
         ('patterns = ["a", "!in/"]', r"path_rules\.r\.patterns.*'!in/\*\*'"),
         ('patterns = ["a", "!../x"]', r"path_rules\.r\.patterns"),
-        ('pattern = "!x"', r"path_rules\.r\.pattern"),
-        ('patterns = ["!a", "!b"]', r"path_rules\.r\.patterns"),
+        ('pattern = "!x"', r"path rule 'r' has only '!' entries"),
+        ('patterns = ["!a", "!b"]', r"path rule 'r' has only '!' entries"),
     ],
 )
 def test_path_rule_pattern_lists_reject_invalid_forms(tmp_path: Path, rule_lines: str, expected: str) -> None:

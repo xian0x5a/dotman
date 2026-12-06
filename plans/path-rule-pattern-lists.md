@@ -1,5 +1,5 @@
 ---
-status: open
+status: done
 ---
 
 # Path rule pattern lists
@@ -80,6 +80,10 @@ that rule. The owner chose this design on 2026-12-06.
   Implemented model, manifest, inheritance (`append` kind
   `path_rule_patterns` validates and normalizes appended entries), guard
   plumbing and docs. Changed test files pass.
+- 2026-12-06: full suite caught two stale `rule.pattern` assertions in
+  tests/engine/test_projection_configuration.py; fixed. Independent review
+  found no code bug; the all-`!` error now says `path rule 'r'` (it named
+  `patterns` for a `pattern` rule) and the docs explain `!!x`.
 
 ## Surprises & Discoveries
 
@@ -99,3 +103,11 @@ that rule. The owner chose this design on 2026-12-06.
   documented as diagnostic annotations; joined lists grow long.
 
 ## Outcomes & Retrospective
+
+- Shipped as specified: `pattern` xor `patterns`, Git-order evaluation, rule
+  names in Guard-skip labels, JSON (`path_rule`) and errors, `append` on
+  `patterns` with the same validation as declared entries.
+- The all-`!` check runs only on the merged rule, so a base package can hold
+  exclusions that a child completes with an appended positive entry.
+- Lesson: run the full suite before a review handoff; a renamed model field
+  broke tests outside the files the test writer touched.
