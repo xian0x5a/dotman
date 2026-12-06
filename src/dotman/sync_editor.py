@@ -6,12 +6,11 @@ import shutil
 import tempfile
 import stat
 
-from dotman.ignore import IgnoreMatcher
 from dotman.reconcile import run_basic_reconcile, resolve_editor_additional_sources
-from dotman.sync_directory import excluded_path
+from dotman.sync_directory import repository_claims
 from dotman.templates import discover_template_file_dependencies
 from dotman.execution import directory_synced_file_mode
-from dotman.projection import file_is_executable
+from dotman.projection import TargetMetadata, file_is_executable
 
 from dotman.sync_base_store import FilePresent, Missing, DirectoryChildPresent, SyncBasePayload
 
@@ -40,16 +39,16 @@ def _present_bytes(payload) -> bytes:
 
 @dataclass(frozen=True)
 class PrimarySources:
-    """Repository paths that Sync Units own, whatever Guards decided this run."""
+    """Repository paths that Sync Units own, whatever Guards or host state decided this run."""
     paths: frozenset[Path]
-    # A directory target left unscanned has no known children, so its tree
-    # counts, minus what its static ignore patterns exclude.
-    unscanned_trees: tuple[tuple[Path, IgnoreMatcher], ...] = ()
+    # Directory targets, each with the repository root its Git ignore chain starts from.
+    directories: tuple[tuple[TargetMetadata, Path], ...] = ()
 
     def __contains__(self, path: Path) -> bool:
         return path in self.paths or any(
-            path.is_relative_to(tree) and not excluded_path(path.relative_to(tree).as_posix(), ignored)
-            for tree, ignored in self.unscanned_trees
+            path.is_relative_to(metadata.repo_path)
+            and repository_claims(metadata, repository_root, path.relative_to(metadata.repo_path).as_posix())
+            for metadata, repository_root in self.directories
         )
 
 

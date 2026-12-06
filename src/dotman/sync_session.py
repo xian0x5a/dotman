@@ -41,7 +41,6 @@ from dotman.sync_repository_apply import (
 from dotman.sync_editor import AdditionalEdit, EditorCommandFailed, PrimarySources, edit_sources, freeze_additional_sources, repository_workspace
 
 from dotman.sync_path_policy import SyncPathError
-from dotman.ignore import IgnoreMatcher
 
 # "editor" becomes selectable once the Editor saves an outcome for the row.
 ResolutionIntent = Literal["use-repository", "use-live", "merge", "editor"]
@@ -199,20 +198,17 @@ def has_errors(diagnostics: tuple[Diagnostic, ...]) -> bool:
     return any(item.severity == "error" for item in diagnostics)
 
 
-def _primary_sources(resolved_targets, directory_censuses) -> PrimarySources:
-    """Primary Sources from static resolution and every census, never from Guard outcome."""
-    censuses = {identity: census for identity, _item, census, _complete in directory_censuses}
-    paths, unscanned_trees = set(), []
-    for identity, (_item, metadata) in resolved_targets.items():
+def _primary_sources(resolved_targets) -> PrimarySources:
+    """Primary Sources from static resolution, never from Guard outcome or host state."""
+    paths, directories = set(), []
+    for item, metadata in resolved_targets.values():
         if metadata.probe_command is not None:
             continue
         if metadata.target.target_type != "directory":
             paths.add(metadata.repo_path)
-        elif identity in censuses:
-            paths.update(metadata.repo_path / relative for relative, _failures in censuses[identity].entries if relative)
         else:
-            unscanned_trees.append((metadata.repo_path, IgnoreMatcher.from_patterns(metadata.ignore_patterns)))
-    return PrimarySources(frozenset(paths), tuple(unscanned_trees))
+            directories.append((metadata, item.repo.root))
+    return PrimarySources(frozenset(paths), tuple(directories))
 
 
 def supports_proposal(unit: Observation) -> bool:
@@ -747,7 +743,7 @@ class ProposalSession:
                     replace(failure, message=f"{identity.canonical}: {failure.message}")
                     for identity, failure in maintenance_failures.items() if identity not in observed_directories
                 )
-                primary_sources = _primary_sources(resolved_inputs[0], observed.directory_censuses)
+                primary_sources = _primary_sources(resolved_inputs[0])
             except OperationBusy as exc:
                 return SessionOpenFailed(Diagnostic("operation-busy", str(exc)))
             except OperationLockError as exc:

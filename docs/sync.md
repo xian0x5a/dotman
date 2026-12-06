@@ -337,10 +337,12 @@ by every referencing Proposal. Source Change Review shows the frozen-preimage
 diff and reverse references. Proposal Review lists those references but does not
 duplicate their Approval control. Primary Sources remain exclusive to their
 own Sync Units and cannot also be Additional Sources, even when Guards omit or
-narrow those units. Ownership covers every selected file target and every child
-a directory census found. A directory target left unscanned, because Guards
-denied it in every direction or a one-sided command does not use its policy,
-claims its repository tree minus what its static `ignore.patterns` exclude.
+narrow those units. Ownership covers every selected file target and, for each
+directory target, its repository tree minus what repository-static exclusions
+remove: static `ignore.patterns`, the repository `.gitignore` chain,
+repository-side skip markers and control files. The claim is the same whether or
+not this run scans the directory. Exclusions from host state, the
+`ignore.command` output and live-side skip markers, never release a path.
 
 Additional Approval independently authorizes the repository write, even with no
 approved referencing Proposal. New paths start unapproved. Unapproved candidate

@@ -182,6 +182,62 @@ patterns = ["*.inc"]
             assert 'An Additional Source cannot be another Sync Unit Primary Source' in result.result.diagnostics[0].message
 
 
+@pytest.mark.parametrize('conf_policy,guards,operation', [
+    ('push-only', False, 'pull'),   # unscanned: a one-sided pull does not use the push policy
+    ('both', True, 'sync'),         # unscanned: Guards deny both directions
+    ('both', False, 'sync'),        # scanned
+    ('push-only', False, 'sync'),   # scanned
+], ids=['unscanned-one-sided', 'unscanned-guarded', 'scanned-both', 'scanned-push-only'])
+@pytest.mark.parametrize('mechanism,additional,rejected', [
+    ('repo-gitignore', 'conf/X', False),
+    ('repo-nested-gitignore', 'conf/sub/X', False),
+    ('repo-skip-marker', 'conf/sub/X', False),
+    ('ignore-command', 'conf/X', True),
+    ('live-only-skip-marker', 'conf/sub/X', True),
+])
+def test_directory_ownership_is_repository_static_in_every_run(
+        tmp_path, monkeypatch, conf_policy, guards, operation, mechanism, additional, rejected):
+    # Only repository-static exclusions release a directory's files; host state (ignore.command output,
+    # live-tree skip markers) never does, whether or not this run scans the directory.
+    engine = make_engine(tmp_path, monkeypatch, [('tpl', 'both', b'repo', b'live',
+        f'editor = {{ run = "true", io = "pipe", additional_sources = ["{additional}"] }}')])
+    (tmp_path / 'repo/repo.toml').write_text(
+        '[ignore]\ngitignore = true\nskip_markers = [".dotman-skip"]\n')
+    repo_conf, live_conf = tmp_path / 'repo/packages/app/conf', tmp_path / 'live/conf'
+    for root in (repo_conf, live_conf):
+        (root / 'sub').mkdir(parents=True)
+    (repo_conf / 'X').write_bytes(b'repo')
+    (repo_conf / 'sub/X').write_bytes(b'repo')
+    ignore = ''
+    match mechanism:
+        case 'repo-gitignore':
+            (repo_conf / '.gitignore').write_text('X\n')
+        case 'repo-nested-gitignore':
+            (repo_conf / 'sub/.gitignore').write_text('X\n')
+        case 'repo-skip-marker':
+            (repo_conf / 'sub/.dotman-skip').write_bytes(b'')
+        case 'ignore-command':
+            ignore = "[targets.conf.ignore]\ncommand = \"printf 'X\\\\n'\"\n"
+        case 'live-only-skip-marker':
+            (live_conf / 'sub/.dotman-skip').write_bytes(b'')
+    manifest = tmp_path / 'repo/packages/app/package.toml'
+    manifest.write_text(manifest.read_text() + f'''
+[targets.conf]
+source = "conf"
+path = "{live_conf}"
+type = "directory"
+sync_policy = "{conf_policy}"
+''' + ('[targets.conf.hooks]\nguard_push = "exit 100"\nguard_pull = "exit 100"\n' if guards else '') + ignore)
+    engine = DotmanEngine.from_config_path(engine.config.config_path)
+    open_operation = {'sync': engine.open_sync_session, 'pull': engine.open_pull_session}[operation]
+    with open_operation(engine.resolve_sync_scope()) as session:
+        tpl = next(row for row in session.view.rows if row.row_id == 'main:app.tpl')
+        result = session.dispatch(EditProposal(session.view.session_id, session.view.revision, tpl.row_id))
+        assert (result.result.status == 'materialization-failed') == rejected
+        if rejected:
+            assert 'An Additional Source cannot be another Sync Unit Primary Source' in result.result.diagnostics[0].message
+
+
 @pytest.mark.parametrize('command', ['true', 'printf changed > "$DOTMAN_SOURCE"'])
 def test_editor_does_not_print_workspace_notices(tmp_path, monkeypatch, capsys, command):
     engine = make_engine(tmp_path, monkeypatch, [('a', 'push-only', b'repo', b'live',

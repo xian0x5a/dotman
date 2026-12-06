@@ -5,12 +5,13 @@ from __future__ import annotations
 from bisect import bisect_left
 from dataclasses import dataclass, replace
 from functools import cached_property
-from pathlib import Path
+import os
+from pathlib import Path, PurePosixPath
 import stat
 
 from dotman import projection
 from dotman.file_access import read_bytes
-from dotman.ignore import IgnoreMatcher, GitIgnoreChain
+from dotman.ignore import IgnoreMatcher, GitIgnoreChain, collect_gitignore_chain
 from dotman.manifest import resolve_sync_policy, validate_patch_capture
 from dotman.models import repo_qualified_target_text
 from dotman.printable import printable_text
@@ -60,6 +61,26 @@ def excluded_path(relative: str, matcher: IgnoreMatcher, *, directory: bool = Fa
     path = Path(relative)
     return ((matcher.matches_directory(relative) if directory else matcher.matches(relative))
             or any(matcher.matches_directory(parent.as_posix()) for parent in path.parents if parent != Path('.')))
+
+
+def repository_claims(metadata: projection.TargetMetadata, repository_root: Path, relative: str) -> bool:
+    """Whether a directory target owns `relative` as a Primary Source, whatever this run observed.
+
+    Ownership must not depend on Guards, the command or host state, so only
+    repository-static exclusions release a path: static patterns, the
+    repository Git ignore chain and repository-side skip markers. The ignore
+    command and live-side markers only narrow a census, so every child a census
+    finds stays inside this claim.
+    """
+    parts = PurePosixPath(relative).parts
+    if parts and parts[-1] == ".gitignore":
+        return False
+    directories = (metadata.repo_path.joinpath(*parts[:depth]) for depth in range(len(parts)))
+    if any(os.path.lexists(directory / marker) for directory in directories for marker in metadata.skip_markers):
+        return False
+    gitignore = metadata.gitignore and GitIgnoreChain(metadata.gitignore.target, collect_gitignore_chain(
+        metadata.repo_path / relative, repository_root, nested=False).controls)
+    return not excluded_path(relative, IgnoreMatcher.from_patterns(metadata.ignore_patterns, gitignore=gitignore))
 
 
 def census_directory(
