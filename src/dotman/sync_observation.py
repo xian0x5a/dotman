@@ -312,6 +312,15 @@ def _observe_file(
         )
 
 
+def _failures_standing_for_unknown_entries(census, selected_paths) -> frozenset[str]:
+    """Opaque census failures that must stay planned for the entries they hide.
+
+    Only full-target discovery needs them: under exact selection a selected
+    descendant inherits its ancestor's failure, and nothing else is expanded.
+    """
+    return census.opaque_failures if None in selected_paths else frozenset()
+
+
 def _effective_policy(configured: str, push: bool, pull: bool) -> str:
     if push and pull:
         return "both"
@@ -474,31 +483,38 @@ def observe_scope(
             selected_paths=tuple(sorted(path for path in selected_paths if path is not None)),
         )
         children = {}
+        hiding_failures = _failures_standing_for_unknown_entries(census, selected_paths)
         for relative, failures in census.entries:
             if None not in selected_paths and relative not in selected_paths:
                 continue
             child = child_metadata(metadata, relative)
-            if participates(child):
+            takes_part = participates(child)
+            # An opaque failure stands for the unknown entries below it, which may
+            # take part even when this node's own policy does not.
+            if not takes_part and relative not in hiding_failures:
+                continue
+            if takes_part:
                 validate_planned_child(metadata, relative, child)
-                child_identity = replace(identity, child_path=relative or None)
-                if not _has_canonical_identity(child_identity):
-                    # A name that cannot key a Base fails alone instead of blocking the session.
-                    escaped = printable_text(relative)
-                    child_identity = replace(identity, child_path=escaped)
-                    unrepresentable.add(child_identity)
-                    failures = (*failures, CensusFailure("unsupported-name", (
-                        f"'{escaped}': name has no canonical Sync identity; "
-                        "rename it or exclude it with an ignore pattern")))
-                children[relative] = (child_identity, child, failures)
+            child_identity = replace(identity, child_path=relative or None)
+            if not _has_canonical_identity(child_identity):
+                # A name that cannot key a Base fails alone instead of blocking the session.
+                escaped = printable_text(relative)
+                child_identity = replace(identity, child_path=escaped)
+                unrepresentable.add(child_identity)
+                failures = (*failures, CensusFailure("unsupported-name", (
+                    f"'{escaped}': name has no canonical Sync identity; "
+                    "rename it or exclude it with an ignore pattern")))
+            children[relative] = (child_identity, child, failures)
         resolved_directories[identity] = (selected_paths, census, children)
 
     child_policies, child_failures, child_topology = {}, {}, {}
-    # Census failures of no-route entries that must stay visible; see the filter below.
+    # Opaque census failures that stay visible on a node without a route; see the filter below.
     visible_failures = set()
     directory_censuses = []
     expanded_inputs = {**inputs, **probe_inputs}
     for identity, (item, metadata) in directory_inputs.items():
         selected_paths, census, children = resolved_directories[identity]
+        hiding_failures = _failures_standing_for_unknown_entries(census, selected_paths)
         # Any Guard narrowing invalidates a complete participation proof.
         configured_directions = {direction for direction in ("push", "pull")
                                  if any(_identity(target) == identity for candidate in configured_directional[direction]
@@ -526,9 +542,10 @@ def observe_scope(
             configured = resolve_sync_policy(package=child.package, target=child.target)
             child_policies[child_identity] = _effective_policy(configured, relative in child_admitted["push"], relative in child_admitted["pull"])
             child_failures[child_identity] = failures
-            # Guards can leave a node without a route while entries below it keep
-            # one, so a failure that hid those entries stays visible.
-            if relative in census.opaque_failures:
+            # A node can lack a route (its policy is outside this command, or Guards
+            # removed it) while entries below it keep one, so a failure that hid
+            # those entries stays visible.
+            if relative in hiding_failures:
                 visible_failures.add(child_identity)
         guard_skipped_children = tuple(relative for relative, (child_identity, _child, _failures) in children.items()
                                        if child_policies[child_identity] == "no-route" and child_identity not in visible_failures)
@@ -572,10 +589,12 @@ def observe_scope(
                 # An established store must be validated, never mistaken for
                 # absence; only an unversioned one reads as absent until a real
                 # run replaces it.
-                # Only eligible units can acknowledge; ineligible-only repos
-                # must not create storage they will never use.
+                # Only eligible units with a route can acknowledge; ineligible-only
+                # repos and failures kept on nodes without a route must not create
+                # storage they will never use.
                 needs_store = not preview and any(
-                    unit.eligible for unit_identity, unit in units.items() if unit_identity.repo == identity.repo
+                    unit.eligible and effective_policy(unit_identity, inputs[unit_identity][1]) != "no-route"
+                    for unit_identity, unit in units.items() if unit_identity.repo == identity.repo
                 )
                 established = _base_store_exists(context, item)
                 if needs_store or established:
