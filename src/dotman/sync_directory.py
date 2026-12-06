@@ -111,7 +111,10 @@ def census_directory(
 
         def visit(path: Path, relative: str, *, root_node: bool = False) -> None:
             # An excluded subtree is opaque, and therefore an unmanaged blocker.
-            if relative and excluded_path(relative, exclusions):
+            # The shape is unknown before lstat, so prune only what either shape
+            # excludes: a directory-only negation such as `!*/` re-includes a
+            # directory that its file form excludes.
+            if relative and excluded_path(relative, exclusions) and excluded_path(relative, exclusions, directory=True):
                 leaves[repository].add(relative)
                 return
             try:

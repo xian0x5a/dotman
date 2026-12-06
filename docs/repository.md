@@ -441,6 +441,11 @@ target sources. Live control contents do not establish ignore policy.
 Repository, package, and target patterns accumulate in that order, relative to
 each target root. They use Git ignore syntax, including `**`, leading `/`,
 trailing `/`, and `!` negation, with excluded-parent semantics.
+Until dotman can use pathspec 2.0, three cases differ from Git. After `*`, a
+directory-only negation such as `!*/` or `!sub/` does not re-include
+directories. `dir/**` also matches `dir` itself, so a negation below it has no
+effect (`dir/*` works) and `dir/**/` also excludes the files directly in `dir`.
+POSIX bracket classes such as `[[:digit:]]` do not match.
 Skip markers are repository-level basenames, such as `.dotman-skip`; finding
 one on either side excludes that subtree on both sides. Marker contents do not
 matter. Control files are never payloads and cannot be re-included by negation.
