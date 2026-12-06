@@ -549,3 +549,17 @@ def test_classified_non_directory_entry_outside_the_command_policy_is_left_out(t
     os.mkfifo(tree / "in")
     with open_one_sided(engine, operation) as session:
         assert session.view.observations == ()
+
+
+def test_exactly_selected_failed_node_outside_the_command_policy_is_left_out_of_pull(tmp_path, monkeypatch):
+    engine, _ = one_sided_engine_with_hidden_children(tmp_path, monkeypatch, "pull", "in", "loop")
+    live = tmp_path / "live/tree"
+    (live / "in").unlink()
+    (live / "bad").symlink_to(live / "bad")
+    put(live, "in/a.txt", b"live")
+    put(tmp_path / "repo/packages/app/tree", "in/a.txt", b"repo")
+    scope = engine.resolve_sync_scope(["main:app.tree/bad", "main:app.tree/in/a.txt"])
+    with engine.open_pull_session(scope) as session:
+        observed = {unit.identity.canonical: unit for unit in session.view.observations}
+        assert "main:app.tree/bad" not in observed, observed
+        assert "main:app.tree/in/a.txt" in observed

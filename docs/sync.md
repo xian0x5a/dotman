@@ -27,10 +27,12 @@ and other non-zero exits abort planning. Review and execution never rerun Guards
 Each removed direction appears once per Guard scope as a dimmed, unselectable
 **Guard skipped** row, e.g. `main (guard_push)`, while the scope's units stay on
 their remaining route. A unit left with no route is omitted, as in Push and
-Pull, and never fails the run by itself. A census failure on the root, a
-directory, or an entry census could not classify still stays visible, because
-it may hide entries below it that keep a route. This holds in every workflow,
-including a node whose own policy one-sided Push or Pull does not use.
+Pull, and never fails the run by itself. When the whole directory target is
+selected, a census failure on the root, a directory, or an entry census could
+not classify still stays visible, because it may hide entries below it that
+keep a route. This holds in every workflow, including a node whose own policy
+one-sided Push or Pull does not use. Exact child selection never expands a
+subtree, so there only selected descendants show an ancestor's failure.
 Configured Sync Policy remains the upper bound; narrowing never changes Base
 eligibility (configured `pull-only` or `both`). Observation retains the resolved
 scope order, effective projections, typed endpoint bytes and live mode/link

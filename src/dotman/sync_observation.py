@@ -312,6 +312,15 @@ def _observe_file(
         )
 
 
+def _failures_standing_for_unknown_entries(census, selected_paths) -> frozenset[str]:
+    """Opaque census failures that must stay planned for the entries they hide.
+
+    Only full-target discovery needs them: under exact selection a selected
+    descendant inherits its ancestor's failure, and nothing else is expanded.
+    """
+    return census.opaque_failures if None in selected_paths else frozenset()
+
+
 def _effective_policy(configured: str, push: bool, pull: bool) -> str:
     if push and pull:
         return "both"
@@ -474,6 +483,7 @@ def observe_scope(
             selected_paths=tuple(sorted(path for path in selected_paths if path is not None)),
         )
         children = {}
+        hiding_failures = _failures_standing_for_unknown_entries(census, selected_paths)
         for relative, failures in census.entries:
             if None not in selected_paths and relative not in selected_paths:
                 continue
@@ -481,7 +491,7 @@ def observe_scope(
             takes_part = participates(child)
             # An opaque failure stands for the unknown entries below it, which may
             # take part even when this node's own policy does not.
-            if not takes_part and relative not in census.opaque_failures:
+            if not takes_part and relative not in hiding_failures:
                 continue
             if takes_part:
                 validate_planned_child(metadata, relative, child)
@@ -504,6 +514,7 @@ def observe_scope(
     expanded_inputs = {**inputs, **probe_inputs}
     for identity, (item, metadata) in directory_inputs.items():
         selected_paths, census, children = resolved_directories[identity]
+        hiding_failures = _failures_standing_for_unknown_entries(census, selected_paths)
         # Any Guard narrowing invalidates a complete participation proof.
         configured_directions = {direction for direction in ("push", "pull")
                                  if any(_identity(target) == identity for candidate in configured_directional[direction]
@@ -534,7 +545,7 @@ def observe_scope(
             # A node can lack a route (its policy is outside this command, or Guards
             # removed it) while entries below it keep one, so a failure that hid
             # those entries stays visible.
-            if relative in census.opaque_failures:
+            if relative in hiding_failures:
                 visible_failures.add(child_identity)
         guard_skipped_children = tuple(relative for relative, (child_identity, _child, _failures) in children.items()
                                        if child_policies[child_identity] == "no-route" and child_identity not in visible_failures)
