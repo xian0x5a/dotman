@@ -50,7 +50,8 @@ def test_mixed_batch_selection_keeps_approval_and_inclusion_distinct(tmp_path, m
         command(session, BatchSetApproval, approved=True, row_ids=all_row_ids(session))
         rows = {row.row_id: row for row in session.view.rows}
         assert rows['main:app.drift'].approved
-        assert not rows['main:app.blocked'].approved
+        # Guards leave `blocked` no route, so only its Guard-skipped row remains, and it is never selectable.
+        assert 'main:app.blocked' not in rows
         auxiliary = [row for row in rows.values() if isinstance(row, AuxiliaryRow) and row.kind != 'guard-skip']
         assert {row.kind for row in auxiliary} == {'probe', 'hook'}
         assert not rows['main:app.blocked (guard_push)'].included

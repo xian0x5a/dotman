@@ -52,13 +52,14 @@ See [Sync lifecycle](sync.md) for convergence semantics and
   without execution or snapshots.
 - Sync instead intersects configured policy with surviving directional
   capabilities. For `both`, `guard_push = 100` leaves pull-only capability;
-  for `push-only`, the same outcome leaves a visible non-approvable no-route
-  diagnostic, not a successful omission. Guards never grant the opposite route.
+  for `push-only`, the same outcome leaves no route, and Sync omits the unit as
+  Push does. Guards never grant the opposite route.
   Sync also lists each exit-100 scope as the same unselectable Guard-skipped
-  row and JSON `guard_skips` entry, so a narrowed policy names its Guard.
-  No-confirm Sync rejects a no-route blocker before
-  mutation; interactive execution may retain unrelated approved work but still
-  reports failure. Configured policy continues to determine Base eligibility.
+  row and JSON `guard_skips` entry, so an omitted unit or a narrowed policy
+  names its Guard. Configured policy continues to determine Base eligibility.
+- A Guard skip alone never fails a run. The final summary line counts them as
+  `guard-skipped: N` and JSON as `summary.guard_skipped_scopes`, so a
+  `completed` run with skips does not read as fully converged.
 
 ## Exit status
 
@@ -360,7 +361,11 @@ otherwise **Use repository** is the visible fallback and Merge is unavailable.
   required effects into execution failures.
   Units directly in sync without diagnostics are omitted from `sync_units` and
   `scope`; `summary.in_sync_units` counts them, and human output shows the count
-  as `in-sync: N` on the final summary line.
+  as `in-sync: N` on the final summary line. `summary.guard_skipped_scopes`
+  counts `guard_skips` entries; human output shows a nonzero count as
+  `guard-skipped: N`.
+  Opening warnings about units no row carries, such as a failed Base deletion
+  for a Guard-omitted unit, appear in `summary.diagnostics` and on stderr.
   Execution outcomes identify their repository, package instance or target scope
   canonically, including failed hooks whose units already converged.
 - Human output distinguishes direct agreement, convergence, deliberately pending
@@ -959,4 +964,6 @@ Both operands accept `-` for stdin (at most one). Output `-` or `--stdout` write
 canonical target identity. It selects mode drift on an existing root, not an
 aggregate directory Proposal. Structural approval diagnostics identify missing
 deletion approvals; confirmation remains unavailable until every managed blocker
-is approved. Unmanaged structural blockers are reported as conflicts.
+is approved. Unmanaged structural blockers are reported as conflicts. A blocker
+that Guards omitted from this run is reported as `structural-guard-skipped`,
+since no row exists to approve its deletion.

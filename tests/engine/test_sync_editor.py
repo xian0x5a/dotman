@@ -4,6 +4,7 @@ import shlex
 
 import pytest
 
+from dotman.engine import DotmanEngine
 from dotman.sync_base_store import FilePresent, Missing
 from dotman.sync_session import EditProposal, SetApproval
 from tests.engine.test_sync_session import make_engine, open_session
@@ -127,6 +128,58 @@ def test_other_primary_cannot_be_edited_as_additional(tmp_path, monkeypatch):
     result = dispatch(session, EditProposal)
     assert result.result.status == 'materialization-failed'
     assert 'Primary Source' in result.result.diagnostics[0].message
+
+
+@pytest.mark.parametrize('operation', ['sync', 'push', 'pull'])
+@pytest.mark.parametrize('claim', [
+    'editor = { run = "true", io = "pipe", additional_sources = ["a"] }',
+    'render = "jinja"',
+])
+def test_guarded_out_primary_still_cannot_be_claimed_as_additional(tmp_path, monkeypatch, operation, claim):
+    # Ownership is static: a Guard omitting `a` from this run must not free its Primary Source.
+    engine = make_engine(tmp_path, monkeypatch, [
+        ('a', 'both', b'repo', b'live', '[targets.a.hooks]\nguard_push = "exit 100"\nguard_pull = "exit 100"'),
+        ('b', 'both', b'{% include "a" %}', b'live', claim),
+    ])
+    open_operation = {'sync': engine.open_sync_session, 'push': engine.open_push_session,
+                      'pull': engine.open_pull_session}[operation]
+    with open_operation(engine.resolve_sync_scope()) as session:
+        assert [unit.identity.canonical for unit in session.view.observations] == ['main:app.b']
+        result = dispatch(session, EditProposal)
+        assert result.result.status == 'materialization-failed'
+        assert 'An Additional Source cannot be another Sync Unit Primary Source' in result.result.diagnostics[0].message
+
+
+@pytest.mark.parametrize('conf_policy,guards,additional,operation,rejected', [
+    ('both', True, 'conf/partial.inc', 'sync', False),
+    ('both', True, 'conf/real', 'sync', True),
+    ('pull-only', False, 'conf/partial.inc', 'push', False),
+])
+def test_unscanned_directory_owns_only_what_its_ignore_patterns_keep(
+        tmp_path, monkeypatch, conf_policy, guards, additional, operation, rejected):
+    engine = make_engine(tmp_path, monkeypatch, [('tpl', 'push-only', b'repo', b'live',
+        f'editor = {{ run = "true", io = "pipe", additional_sources = ["{additional}"] }}')])
+    manifest = tmp_path / 'repo/packages/app/package.toml'
+    manifest.write_text(manifest.read_text() + f'''
+[targets.conf]
+source = "conf"
+path = "{tmp_path / 'live/conf'}"
+type = "directory"
+sync_policy = "{conf_policy}"
+[targets.conf.ignore]
+patterns = ["*.inc"]
+''' + ('[targets.conf.hooks]\nguard_push = "exit 100"\nguard_pull = "exit 100"\n' if guards else ''))
+    for name in ('partial.inc', 'real'):
+        (tmp_path / 'repo/packages/app/conf').mkdir(exist_ok=True)
+        (tmp_path / 'repo/packages/app/conf' / name).write_bytes(b'repo')
+    engine = DotmanEngine.from_config_path(engine.config.config_path)
+    open_operation = {'sync': engine.open_sync_session, 'push': engine.open_push_session}[operation]
+    with open_operation(engine.resolve_sync_scope()) as session:
+        tpl = next(row for row in session.view.rows if row.row_id == 'main:app.tpl')
+        result = session.dispatch(EditProposal(session.view.session_id, session.view.revision, tpl.row_id))
+        assert (result.result.status == 'materialization-failed') == rejected
+        if rejected:
+            assert 'An Additional Source cannot be another Sync Unit Primary Source' in result.result.diagnostics[0].message
 
 
 @pytest.mark.parametrize('command', ['true', 'printf changed > "$DOTMAN_SOURCE"'])

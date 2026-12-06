@@ -82,6 +82,9 @@ class Observation:
     repository_blockers: tuple[str, ...] = ()
     live_blockers: tuple[str, ...] = ()
     managed_children: tuple[str, ...] = ()
+    # Children of the same directory that Guards omitted from every direction;
+    # no row exists to approve their deletion in this run.
+    guard_skipped_children: tuple[str, ...] = ()
 
 
 def _identity(metadata: projection.TargetMetadata) -> ResolvedSyncTarget:
@@ -235,15 +238,6 @@ def _observe_file(
         repository_path=metadata.repo_path,
         live_path=metadata.live_path,
     )
-    if effective == "no-route":
-        return replace(
-            observation,
-            diagnostics=(
-                Diagnostic(
-                    "no-route", "directional Guards removed every convergence route"
-                ),
-            ),
-        )
     try:
         repository, _link, repository_mode = _read_endpoint(metadata.repo_path, repository=True, directory_child=identity.child_path is not None, repository_root=item.repo.root)
         if identity.child_path is not None and isinstance(repository, FilePresent):
@@ -333,9 +327,11 @@ class ObservedScope:
     hook_scopes: dict[str, frozenset[str]]
     inputs: _ResolvedInputs
     directory_censuses: tuple = ()
-    # Push/Pull omit Guard-skipped work; Sync keeps the unit on its remaining
-    # route. Both report the skip so a narrowed policy never goes unexplained.
+    # Guards omit a unit left without a route and narrow the rest; every
+    # exit-100 scope is reported so omission and narrowing stay explained.
     guard_skips: tuple[tuple[str, GuardSkip], ...] = ()
+    # Warnings about omitted units, which have no Observation to carry them.
+    warnings: tuple[Diagnostic, ...] = ()
 
 
 def _base_store_exists(context: planning.PlanningContext, item: planning.PackagePlanningInput) -> bool:
@@ -416,7 +412,6 @@ def observe_scope(
     directions: tuple[str, ...] = ("push", "pull"),
     read_bases: bool = True,
     operation: str = "sync",
-    omit_no_route: bool = False,
     sink: ProgressSink | None = None,
 ) -> ObservedScope:
     inputs, directional = resolved_inputs if resolved_inputs is not None else _resolve_inputs(scope, operation=operation)
@@ -498,6 +493,8 @@ def observe_scope(
         resolved_directories[identity] = (selected_paths, census, children)
 
     child_policies, child_failures, child_topology = {}, {}, {}
+    # Census failures of no-route entries that must stay visible; see the filter below.
+    visible_failures = set()
     directory_censuses = []
     expanded_inputs = {**inputs, **probe_inputs}
     for identity, (item, metadata) in directory_inputs.items():
@@ -525,25 +522,38 @@ def observe_scope(
                 bound_profile=identity.bound_profile, target_name=identity.target_name,
             )
             guard_skips.extend((direction, skip) for skip in child_skips)
-        # A child without a canonical identity can never be approved, so it is not a managed blocker.
-        managed_children = tuple(path for path, failures in census.entries
-                                 if not failures and _has_canonical_identity(replace(identity, child_path=path)))
         for relative, (child_identity, child, failures) in children.items():
-            child_topology[child_identity] = (census.blockers(relative, repository=True), census.blockers(relative, repository=False), managed_children)
-            expanded_inputs[child_identity] = (item, child)
             configured = resolve_sync_policy(package=child.package, target=child.target)
             child_policies[child_identity] = _effective_policy(configured, relative in child_admitted["push"], relative in child_admitted["pull"])
             child_failures[child_identity] = failures
+            # Guards can leave a node without a route while entries below it keep
+            # one, so a failure that hid those entries stays visible.
+            if relative in census.opaque_failures:
+                visible_failures.add(child_identity)
+        guard_skipped_children = tuple(relative for relative, (child_identity, _child, _failures) in children.items()
+                                       if child_policies[child_identity] == "no-route" and child_identity not in visible_failures)
+        # A child without a canonical identity can never be approved, so it is not a managed blocker.
+        managed_children = tuple(path for path, failures in census.entries
+                                 if not failures and _has_canonical_identity(replace(identity, child_path=path))
+                                 and path not in guard_skipped_children)
+        for relative, (child_identity, child, _failures) in children.items():
+            child_topology[child_identity] = (census.blockers(relative, repository=True), census.blockers(relative, repository=False),
+                                              managed_children, guard_skipped_children)
+            expanded_inputs[child_identity] = (item, child)
 
-    inputs = {identity: value for identity, value in expanded_inputs.items() if identity not in probe_inputs}
-    if omit_no_route:
-        inputs = {
-            identity: value for identity, value in inputs.items()
-            if child_policies.get(identity, _effective_policy(
-                resolve_sync_policy(package=value[1].package, target=value[1].target),
-                identity in admitted["push"], identity in admitted["pull"],
-            )) != "no-route"
-        }
+    def effective_policy(identity: ResolvedSyncTarget, metadata: projection.TargetMetadata) -> str:
+        return child_policies.get(identity, _effective_policy(
+            resolve_sync_policy(package=metadata.package, target=metadata.target),
+            identity in admitted["push"], identity in admitted["pull"],
+        ))
+
+    # Guards never widen policy, so a unit they left without a route is
+    # omitted, like the Guard-skipped scope that explains it.
+    inputs = {
+        identity: value for identity, value in expanded_inputs.items()
+        if identity not in probe_inputs and (
+            effective_policy(identity, value[1]) != "no-route" or identity in visible_failures)
+    }
     units = {
         identity: _base_unit(identity, metadata)
         for identity, (item, metadata) in inputs.items() if identity not in unrepresentable
@@ -588,8 +598,7 @@ def observe_scope(
             unit = units.get(identity)
             configured = resolve_sync_policy(package=metadata.package, target=metadata.target)
             eligible = configured in ("pull-only", "both")
-            push, pull = identity in admitted["push"], identity in admitted["pull"]
-            effective = child_policies.get(identity, _effective_policy(configured, push, pull))
+            effective = effective_policy(identity, metadata)
             # An unrepresentable child has no Base to read, so its Base stays absent.
             lifecycle = lifecycles.get(identity.repo) if unit is not None else None
             # Store failures only matter to units that keep a Sync Base.
@@ -639,13 +648,18 @@ def observe_scope(
             if warning is not None:
                 observation = replace(observation, diagnostics=(*observation.diagnostics, warning))
             if identity in child_topology:
-                repository_blockers, live_blockers, managed_children = child_topology[identity]
-                observation = replace(observation, repository_blockers=repository_blockers, live_blockers=live_blockers, managed_children=managed_children)
+                repository_blockers, live_blockers, managed_children, guard_skipped_children = child_topology[identity]
+                observation = replace(observation, repository_blockers=repository_blockers, live_blockers=live_blockers,
+                                      managed_children=managed_children, guard_skipped_children=guard_skipped_children)
             observations.append(observation)
             if sink is not None:
                 sink.update(1)
         order = {identity: index for index, identity in enumerate(ordered_inputs)}
         observations.sort(key=lambda unit: (order[replace(unit.identity, child_path=None)], unit.identity.child_path or ""))
+        omitted_warnings = tuple(
+            replace(warning, message=f"{identity.canonical}: {warning.message}")
+            for identity, warning in checkpoint_warnings.items() if identity not in inputs
+        )
         return ObservedScope(tuple(observations), directional, {
             direction: value.hook_scopes for direction, value in eligibility.items()
-        }, expanded_inputs, tuple(directory_censuses), tuple(guard_skips))
+        }, expanded_inputs, tuple(directory_censuses), tuple(guard_skips), omitted_warnings)

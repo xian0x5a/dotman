@@ -350,3 +350,137 @@ def test_blockers_match_ancestor_or_descendant_leaves(relative, repository):
         relative.startswith(path + "/") or path.startswith(relative + "/")))
     assert census.blockers(relative, repository=repository) == expected
     assert census.blockers(relative, repository=not repository) == ()
+
+
+GUARD_RULE_ON_X = '''
+[targets.tree.path_rules.guarded]
+pattern = "x"
+[targets.tree.path_rules.guarded.hooks]
+guard_{direction} = "exit 100"
+'''
+
+
+@pytest.mark.parametrize("direction", ["push", "pull"])
+def test_child_left_without_route_by_path_rule_guard_is_omitted(tmp_path, monkeypatch, direction):
+    engine = directory_engine(tmp_path, monkeypatch, policy=f"{direction}-only",
+                              extra=GUARD_RULE_ON_X.format(direction=direction))
+    source, destination = (("repo/packages/app", "live") if direction == "push" else ("live", "repo/packages/app"))
+    put(tmp_path / source / "tree", "x"); put(tmp_path / source / "tree", "y")
+    with open_directory(engine, preview=False) as session:
+        assert [unit.identity.canonical for unit in session.view.observations] == ["main:app.tree/y"]
+        assert [(row.kind, row.row_id) for row in session.view.rows if row.kind != "drift"] == [
+            ("guard-skip", f"main:app.tree (guard_{direction}) (path rule: x)")]
+        command(session, SetApproval, "main:app.tree/y", True)
+        assert session.execute().result.status == "completed"
+    assert not (tmp_path / destination / "tree/x").exists()
+
+
+@pytest.mark.parametrize("direction", ["push", "pull"])
+def test_guard_omitted_child_blocking_a_structural_write_is_named_as_such(tmp_path, monkeypatch, direction):
+    engine = directory_engine(tmp_path, monkeypatch, policy=f"{direction}-only",
+                              extra=GUARD_RULE_ON_X.format(direction=direction))
+    source, destination = ((tmp_path / "repo/packages/app/tree", tmp_path / "live/tree") if direction == "push"
+                           else (tmp_path / "live/tree", tmp_path / "repo/packages/app/tree"))
+    put(source, "x/y", b"new")
+    put(destination, "x", b"old")
+    with open_directory(engine, preview=False) as session:
+        command(session, SetApproval, "main:app.tree/x/y", True)
+        rejected = session.execute()
+        assert isinstance(rejected, CommandRejected)
+        assert [item.code for item in rejected.diagnostics] == ["structural-guard-skipped"]
+        assert rejected.diagnostics[0].message.endswith(", which a Guard skipped")
+    assert (destination / "x").read_bytes() == b"old"
+
+
+@pytest.mark.parametrize("root_failure", ["regular-file", "unreadable"])
+def test_directory_root_census_failure_stays_visible_when_only_children_have_a_route(tmp_path, monkeypatch, root_failure):
+    engine = directory_engine(tmp_path, monkeypatch, policy="push-only", extra='''
+[targets.tree.hooks]
+guard_push = "exit 100"
+[targets.tree.path_rules.incoming]
+pattern = "incoming/*"
+sync_policy = "pull-only"
+''')
+    live = tmp_path / "live/tree"
+    put(tmp_path / "repo/packages/app/tree", "incoming/a")
+    if root_failure == "regular-file":
+        put(tmp_path / "live", "tree")
+    else:
+        put(live, "incoming/a", b"live")
+        live.chmod(0)
+    try:
+        with open_directory(engine) as session:
+            failing = [unit for unit in session.view.observations
+                       if unit.state == "observation-failed" or any(item.severity == "error" for item in unit.diagnostics)]
+            assert failing, session.view.observations
+    finally:
+        if live.is_dir():
+            live.chmod(0o755)
+
+
+GUARDED_ROOT_WITH_PULL_ONLY_CHILDREN = '''
+[targets.tree.hooks]
+guard_push = "exit 100"
+[targets.tree.path_rules.pulled]
+pattern = "sub/*"
+sync_policy = "pull-only"
+'''
+
+
+@pytest.mark.parametrize("case,visible", [("unreadable-node", True), ("leaf-fifo", False)])
+def test_census_failure_below_the_root_stays_visible_only_where_descendants_could_have_a_route(
+        tmp_path, monkeypatch, case, visible):
+    import os
+    engine = directory_engine(tmp_path, monkeypatch, policy="push-only", extra=GUARDED_ROOT_WITH_PULL_ONLY_CHILDREN)
+    live = tmp_path / "live/tree"
+    put(live, "sub/file", b"live")
+    if case == "leaf-fifo":
+        os.mkfifo(live / "leaf")
+    else:
+        (live / "sub").chmod(0)
+    try:
+        with open_directory(engine, preview=False) as session:
+            failed = [unit.identity.canonical for unit in session.view.observations if unit.state == "observation-failed"]
+            assert ("main:app.tree/sub" in failed) == visible
+            assert "main:app.tree/leaf" not in {unit.identity.canonical for unit in session.view.observations}
+            if not visible:
+                assert failed == []
+                assert session.execute().result.status == "completed"
+    finally:
+        (live / "sub").chmod(0o755)
+
+
+def test_node_failure_stays_visible_when_its_own_path_rule_guards_skipped_it(tmp_path, monkeypatch):
+    # The rule matches only the node, so descendants keep a route and the failure still concerns them.
+    engine = directory_engine(tmp_path, monkeypatch, policy="both", extra='''
+[targets.tree.path_rules.secret]
+pattern = "secret"
+[targets.tree.path_rules.secret.hooks]
+guard_push = "exit 100"
+guard_pull = "exit 100"
+''')
+    live = tmp_path / "live/tree"
+    put(live, "secret/x", b"live")
+    (live / "secret").chmod(0)
+    try:
+        with open_directory(engine) as session:
+            failed = [unit.identity.canonical for unit in session.view.observations if unit.state == "observation-failed"]
+            assert "main:app.tree/secret" in failed
+    finally:
+        (live / "secret").chmod(0o755)
+
+
+def test_selected_child_that_only_inherits_an_ancestor_failure_is_omitted_with_its_route(tmp_path, monkeypatch):
+    engine = directory_engine(tmp_path, monkeypatch, policy="push-only", extra=GUARDED_ROOT_WITH_PULL_ONLY_CHILDREN)
+    live = tmp_path / "live/tree"
+    put(live, "bad/y", b"live")
+    put(live, "sub/x", b"live")
+    (live / "bad").chmod(0)
+    try:
+        with open_directory(engine, ["main:app.tree/bad/y", "main:app.tree/sub/x"]) as session:
+            observed = {unit.identity.canonical: unit for unit in session.view.observations}
+            assert "main:app.tree/bad/y" not in observed
+            assert not any(unit.state == "observation-failed" for unit in observed.values())
+            assert observed["main:app.tree/sub/x"].state == "drifted"
+    finally:
+        (live / "bad").chmod(0o755)

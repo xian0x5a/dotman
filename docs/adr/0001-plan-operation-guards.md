@@ -11,10 +11,14 @@ when a matching child has a Missing endpoint. Exact child selection activates
 only the configured directions resolved for selected child identities at the
 ancestor and target scopes; full-target discovery retains potential child
 capabilities from its Path Rules. Each exit-100 outcome removes only that family's capability; configured
-Sync Policy and Base eligibility remain unchanged. Configured one-sided Sync file work without
-a surviving route remains a non-approvable diagnostic. In the explicit one-sided
-Push and Pull commands, denial by the operation's Guard instead omits its scoped
-work. Both workflows report each exit-100 scope as Guard-skipped work, so Sync's
-narrowed units stay explained. Independently retained
+Sync Policy and Base eligibility remain unchanged. Sync, Push and Pull omit a
+unit that Guards leave without a route, so a push-only unit whose `guard_push`
+exits 100 is skipped, not failed, and never becomes pull-only. Every workflow
+reports each exit-100 scope as Guard-skipped work, which explains both omitted
+and narrowed units. An author who wants a loud failure exits with another
+status; checks that must still hold at execution belong in `pre_push` or
+`pre_pull`. Guards never release a Primary Source: a directory target they
+leave unscanned claims its repository tree outside its static ignore patterns.
+Independently retained
 ancestor noop hooks survive lower-scope exclusions. Probe activity is evaluated
 once after Guards and never creates a file Observation or Proposal.

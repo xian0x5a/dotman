@@ -16,8 +16,7 @@ class PullSession(ProposalSession):
 
     @staticmethod
     def _observe(context, scope, **kwargs):
-        return observe_scope(context, scope, directions=("pull",),
-                             omit_no_route=True, **kwargs)
+        return observe_scope(context, scope, directions=("pull",), **kwargs)
 
     @staticmethod
     def _freeze_obsolete_bases(context, observed):
