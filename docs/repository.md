@@ -164,7 +164,7 @@ chmod = "600"
 - `capture = "patch"` is allowed for directory child files when the effective child settings satisfy the same file-like requirements: effective non-raw `render`, `compare.repo = "render"`, and `compare.live = "raw"`. A child whose folded Path Rule settings break them fails planning for the run.
 - Path-rule `chmod` values apply during Push and Sync live publication only. `pull` still stores only bytes plus the Git executable bit because Git cannot represent full child file modes such as `600`.
 - If multiple path rules match the same child file, fields compose independently in ascending priority and lexical rule-name order; an explicitly set field from a later rule wins without resetting other fields. Matching guards run in that same deterministic order and must all pass.
-- A Path Rule Guard becomes active when its pattern matches managed repository-side or live-side candidates after unified exclusions and control-file filtering.
+- A Path Rule Guard becomes active when its pattern matches managed repository-side or live-side candidates after unified exclusions and control-file filtering. Under exact child selection, managed entries that overlap a selected child as an ancestor or descendant are candidates too, so a skipped structural blocker reads as it would under full selection.
 - Each active Path Rule Guard runs once per directional family, not once per child. Exit `100` narrows matching children's capability; it never widens configured policy.
 - Path-rule guard environments retain target-root `DOTMAN_REPO_PATH` / `DOTMAN_LIVE_PATH` values and add `DOTMAN_PATH_RULE_PATTERN`. They do not expose one child path.
 
