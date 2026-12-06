@@ -52,7 +52,7 @@ This file is an index. Read only the entries your task needs.
 | Sync only part of a JSON/YAML/TOML/plist/XML settings file | `references/noise-filtering.md` |
 | `render`, `capture`, `editor`, `compare` fields; writing a custom Render/Capture command | `docs/repository.md` § Projection and Editor configuration, § Custom Render and Capture commands |
 | Per-machine values with Jinja templates | `docs/templates.md` |
-| Hooks, elevation, hook env vars | `docs/repository.md` § Hooks And Commands |
+| Hooks: guard (skip when unmet) vs pre (fail), elevation, hook env vars | `docs/repository.md` § Hooks And Commands |
 | `~` vs absolute home paths inside file content | `docs/cli.md` § Home Path Rewrites |
 | Local per-machine overrides | `docs/config.md` § Local Overrides |
 | Live files that are symlinks (e.g. migrating from stow) | `docs/config.md` § Symlink Handling |

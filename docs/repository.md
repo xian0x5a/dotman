@@ -541,7 +541,7 @@ exit 0
   `push` or `pull`, including during Sync.
 
 - Supported hook names are `guard_push`, `pre_push`, `post_push`, `guard_pull`, `pre_pull`, and `post_pull`.
-- Guards decide eligibility once, during planning, and are never rerun after review. Put checks that must hold at execution time (network, mounts, credentials) in `pre_push`/`pre_pull`, which run immediately before the work and stop it on failure.
+- Choose a hook by what should happen when a host precondition (a CLI, daemon, mount or credential) is unmet. To skip, use a Guard: exit `100` removes that direction for the scope, and the first non-empty stderr line (else stdout) shows as the `Guard skipped` reason. Guard both directions to skip a `both` scope entirely. To stop the work, use `pre_push`/`pre_pull`: any non-zero exit fails it, so a `pre_*` hook either does its work or exits non-zero. Guards run only during planning and are never rerun after review, so repeat a check that can change before execution (network, mounts, credentials, a running daemon) in a package or target `pre_*` hook. A Probe's exit `100` means there is no work to do; report a missing prerequisite through a Guard instead.
 - Directory path-rule `[...path_rules.hooks]` tables support only `guard_push` and `guard_pull`; path-rule pre/post hooks are invalid.
 - Hook entries may be a single item, an ordered list, or a table with `commands` and optional metadata.
 - Repo, package, and target pre/post hook tables support `run_noop = true | false`.
