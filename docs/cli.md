@@ -524,7 +524,11 @@ workset and Command Deck with Sync and Pull, but its only resolution is
 - `dotman push [repo:package.target ...]` resolves scopes like Pull. Omit
   scopes to use all tracked targets, including dependency closure and ownership
   winners. Untracked input fails; use `track` first.
-- Only push-capable targets (`push-only`, `push-only-delete`, `both`) participate.
+- Only push-capable units (`push-only`, `push-only-delete`, `both`) participate:
+  a file target by its own `sync_policy`, a directory child by the policy its
+  path rules resolve. So a `pull-only` directory still pushes its `push-only`
+  children, and a scan failure that may hide such children fails the run
+  ([Frozen Observation](sync.md#frozen-observation)).
   Drifted Proposals start approved. `x` opts out; Enter inspects frozen Views
   and the live outcome; `e` edits the repository source transactionally; `t` retries
   a failed Proposal. There is no Resolution Intent or Merge choice.
