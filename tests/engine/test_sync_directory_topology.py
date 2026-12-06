@@ -484,3 +484,44 @@ def test_selected_child_that_only_inherits_an_ancestor_failure_is_omitted_with_i
             assert observed["main:app.tree/sub/x"].state == "drifted"
     finally:
         (live / "bad").chmod(0o755)
+
+
+ONE_SIDED_WITH_OPPOSITE_CHILD_RULE = '''
+[targets.tree.path_rules.incoming]
+pattern = "in/*"
+sync_policy = "{child_policy}"
+'''
+
+
+@pytest.mark.parametrize("operation,failing_side,failing_node", [
+    ("pull", "live", "in"),
+    ("pull", "live", "."),
+    ("push", "repository", "in"),
+    ("sync", "live", "in"),
+    ("sync", "live", "."),
+])
+def test_failed_scan_node_outside_the_command_policy_is_still_reported_failed(
+        tmp_path, monkeypatch, operation, failing_side, failing_node):
+    # Children that exist only behind the failure can't inherit it, so the failure node must surface itself.
+    own_policy, child_policy = ("push-only", "pull-only") if operation == "pull" else ("pull-only", "push-only")
+    if operation == "sync":
+        own_policy = "both"
+    engine = directory_engine(tmp_path, monkeypatch, policy=own_policy,
+                              extra=ONE_SIDED_WITH_OPPOSITE_CHILD_RULE.format(child_policy=child_policy))
+    tree = tmp_path / ("live/tree" if failing_side == "live" else "repo/packages/app/tree")
+    hidden = tmp_path / "hidden"
+    put(hidden, "new.txt")
+    if failing_node == ".":
+        tree.parent.mkdir(parents=True, exist_ok=True)
+        tree.symlink_to(hidden, target_is_directory=True)
+        expected = "main:app.tree"
+    else:
+        tree.mkdir(parents=True)
+        (tree / "in").symlink_to(hidden, target_is_directory=True)
+        expected = "main:app.tree/in"
+    scope = engine.resolve_sync_scope()
+    opener = {"pull": engine.open_pull_session, "push": engine.open_push_session,
+              "sync": lambda scope: engine.open_sync_session(scope, preview=True)}[operation]
+    with opener(scope) as session:
+        failed = [unit.identity.canonical for unit in session.view.observations if unit.state == "observation-failed"]
+        assert failed == [expected], session.view.observations
