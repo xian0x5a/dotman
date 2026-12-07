@@ -435,7 +435,8 @@ repository sources only through deliberate Editor changes.
   tree make two commits.
 - Commits run after all other work, in configured repo order, and only when the
   run completed. A failed or interrupted run leaves every commit `skipped`
-  (`skip_reason: earlier-failure`); preview never commits.
+  (`skip_reason: earlier-failure`); preview never commits. A repo the selection
+  writes no sources to has no commit to run, and reports none.
 - Each commit covers only paths this run wrote: converged Primary Source Changes
   and applied Additional Source Changes. dotman stages them with
   `git add -A -- <paths>` and commits with `git commit -- <paths>`, so unrelated
@@ -444,7 +445,12 @@ repository sources only through deliberate Editor changes.
   repository nested inside a directory source is left out the same way: its
   files belong to that repository, and `git add` would fail on it or record an
   empty-directory gitlink.
-  A repo with nothing left to commit reports `no-changes`.
+  A repo whose written sources leave git nothing to record, such as ignored
+  ones, reports `no-changes`, and the result log names it:
+  `[skipped] <repo> commit (no git changes)`.
+- dotman runs git from the configured repo path and names sources relative to
+  it, so a repo path that spells a directory differently than git does (another
+  case on a case-insensitive file system, or a symlink) still commits.
 - The message comes from `[git] commit_message` ([config](config.md#git)). It
   names only the targets whose sources the commit records; the Deck's message
   is a prediction before the run, so it may count a source git later leaves out.

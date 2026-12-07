@@ -338,9 +338,10 @@ otherwise **Use repository** is the visible fallback and Merge is unavailable.
   `main:agents.d_agents`, empty when the probe alone activated the target.
   `summary.selected_auxiliary` counts directly selected auxiliary rows.
   `commit_work` lists each offered repo with `repo`, `branch` (null when detached),
-  `selected`, `result` (`committed`, `no-changes`, `skipped`, `failed`,
-  `interrupted`, or null when not run), short `commit` hash, full `message` and
-  `error`; `summary.commits` counts commits made.
+  `selected`, `result` (`committed`, `no-changes` when git records none of the
+  written sources, `skipped`, `failed`, `interrupted`, or null when not run,
+  including when the run writes no sources there), short `commit` hash, full
+  `message` and `error`; `summary.commits` counts commits made.
   Each unit's `resolution_intent` reports the selected intent, `editor` once Edited is selected;
   `allowed_intents` includes `editor` after a save; `resolution` reports `editor` for an Edited Proposal and `generation` identifies
   the materialized generation. Top-level `additional_source_changes`

@@ -9,7 +9,7 @@ from dotman.command_runtime import INTERRUPTED_EXIT_CODE, CommandResult, MemoryC
 from dotman.config import load_manager_config
 from dotman.engine import DotmanEngine
 from dotman.models import DEFAULT_COMMIT_MESSAGE, ResolvedSyncTarget
-from dotman.sync_commit import commit_sources, committable_paths, probe_work_tree, render_commit_message
+from dotman.sync_commit import CommitFailed, commit_sources, committable_paths, probe_work_tree, render_commit_message
 from dotman.sync_session import BatchSetApproval, Preview, SetApproval, SetCommit, SetResolutionIntent
 from tests.engine.test_sync_session import make_engine
 from tests.helpers import write_named_manager_config
@@ -301,9 +301,10 @@ def staged_work_tree(tmp_path, files, *, gitignore=""):
 
 def commit_written_sources(root, sources):
     runtime = ProductionCommandRuntime()
-    paths = committable_paths(root, tuple(root / source for source in sources), runtime)
+    tree = probe_work_tree(root, runtime)
+    paths = committable_paths(tree, tuple(root / source for source in sources), runtime)
     # Sync calls commit_sources only when committable_paths found changes.
-    return commit_sources(root, paths, "commit sources", runtime) if paths else None
+    return commit_sources(tree, paths, "commit sources", runtime) if paths else None
 
 
 def test_commit_keeps_a_staged_deletion_inside_a_directory_source(tmp_path):
@@ -375,3 +376,65 @@ def test_commit_finds_nothing_when_only_a_nested_repository_changed(tmp_path):
 
     assert commit_written_sources(root, ["src"]) is None
     assert git(root, "rev-parse", "HEAD") == head
+
+
+def init_work_tree(root, files):
+    root.mkdir(parents=True)
+    git(root, "init", "-q")
+    git(root, "config", "user.email", "test@example.com")
+    git(root, "config", "user.name", "test")
+    for name, content in files.items():
+        (root / name).parent.mkdir(parents=True, exist_ok=True)
+        (root / name).write_text(content)
+    git(root, "add", "-A")
+    git(root, "commit", "-qm", "init")
+
+
+def test_commit_works_through_a_differently_cased_symlinked_ancestor(tmp_path):
+    # git resolves the symlink to `Projects`; dotman's configured paths keep `projects` (#383).
+    real = tmp_path / "Projects/repo"
+    init_work_tree(real, {"tracked": "old"})
+    (tmp_path / "projects").symlink_to(tmp_path / "Projects")
+    configured = tmp_path / "projects/repo"
+    (configured / "tracked").write_text("new")
+    (configured / "created").write_text("new")
+    head = git(real, "rev-parse", "HEAD")
+
+    assert commit_written_sources(configured, ["tracked", "created"]) is not None
+
+    assert git(real, "rev-parse", "HEAD") != head
+    assert git(real, "status", "--porcelain").splitlines() == []
+    assert sorted(git(real, "show", "--name-only", "--format=", "HEAD").split()) == ["created", "tracked"]
+
+
+def test_commit_scopes_to_a_dotman_repo_inside_a_larger_work_tree(tmp_path):
+    real = tmp_path / "Mono"
+    init_work_tree(real, {"Sub/dir/written": "old", "Sub/dir/removed": "old", "Sub/tracked": "old",
+                          "Other/f": "old"})
+    (tmp_path / "mono").symlink_to(real)
+    configured = tmp_path / "mono/Sub"
+    git(real, "rm", "-q", "Sub/dir/removed")
+    (configured / "dir/written").write_text("new")
+    (configured / "tracked").write_text("new")
+    (configured / "created").write_text("new")
+    (real / "Other/f").write_text("unrelated work")
+
+    assert probe_work_tree(configured, ProductionCommandRuntime()).prefix == "Sub/"
+    assert commit_written_sources(configured, ["dir", "tracked", "created"]) is not None
+
+    assert git(real, "show", "--name-status", "--format=", "HEAD").splitlines() == [
+        "A\tSub/created", "D\tSub/dir/removed", "M\tSub/dir/written", "M\tSub/tracked",
+    ]
+    assert git(real, "status", "--porcelain").splitlines() == [" M Other/f"]
+
+
+def test_committable_paths_rejects_a_status_entry_outside_the_dotman_repo(tmp_path):
+    runtime = MemoryCommandRuntime([
+        CommandResult(exit_code=0, stdout=b"/somewhere/Mono\nSub/\n"),
+        CommandResult(exit_code=0, stdout=b"main\n"),
+        CommandResult(exit_code=0, stdout=b"?? Other/f\0"),
+    ])
+    tree = probe_work_tree(tmp_path, runtime)
+
+    with pytest.raises(CommitFailed):
+        committable_paths(tree, (tmp_path / "f",), runtime)

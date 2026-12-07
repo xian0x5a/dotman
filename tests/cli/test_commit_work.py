@@ -5,7 +5,7 @@ import json
 import pytest
 
 from dotman.cli import main
-from tests.engine.test_sync_commit import TWO_DRIFTED, git
+from tests.engine.test_sync_commit import TWO_DRIFTED, git, ignore_untracked
 from tests.engine.test_sync_session import make_engine
 
 
@@ -100,3 +100,57 @@ def test_push_has_no_commit_flag(pull_repo):
     with pytest.raises(SystemExit):
         main(["--config", str(pull_repo / "config.toml"), "push", "--commit"])
 
+
+@pytest.fixture
+def ignored_sources_repo(tmp_path, monkeypatch):
+    make_engine(tmp_path, monkeypatch, TWO_DRIFTED)
+    ignore_untracked(tmp_path / "repo", "first", "second")
+    return tmp_path
+
+
+def test_commit_of_only_ignored_sources_reports_no_changes_in_json(ignored_sources_repo, capsys):
+    config = str(ignored_sources_repo / "config.toml")
+    assert main(["--config", config, "--json", "--no-confirm", "pull", "--commit"]) == 0
+
+    [item] = json.loads(capsys.readouterr().out)["commit_work"]
+    assert item["result"] == "no-changes"
+
+
+def test_commit_of_only_ignored_sources_is_named_in_the_recap(ignored_sources_repo, capsys):
+    config = str(ignored_sources_repo / "config.toml")
+    assert main(["--config", config, "--no-confirm", "pull", "--commit"]) == 0
+
+    assert "  [skipped] main commit (no git changes)\n" in capsys.readouterr().out
+
+
+@pytest.fixture
+def live_only_writes_repo(tmp_path, monkeypatch):
+    # A push-only target drifts toward live on sync: the run writes live files, never a repository source.
+    make_engine(tmp_path, monkeypatch, [("first", "push-only", b"repo", b"live", "")])
+    return tmp_path
+
+
+def test_repo_with_no_written_sources_gets_no_commit_result_in_json(live_only_writes_repo, capsys):
+    config = str(live_only_writes_repo / "config.toml")
+    assert main(["--config", config, "--json", "--no-confirm", "sync", "--commit"]) == 0
+
+    [item] = json.loads(capsys.readouterr().out)["commit_work"]
+    assert (item["selected"], item["result"]) == (True, None)
+
+
+def test_repo_with_no_written_sources_is_not_named_in_the_recap(live_only_writes_repo, capsys):
+    config = str(live_only_writes_repo / "config.toml")
+    assert main(["--config", config, "--no-confirm", "sync", "--commit"]) == 0
+
+    assert "main commit" not in capsys.readouterr().out
+
+
+def test_failed_run_that_wrote_no_sources_gets_no_commit_result_in_json(tmp_path, monkeypatch, capsys):
+    make_engine(tmp_path, monkeypatch, [
+        ("first", "push-only", b"repo", b"live", '[targets.first.hooks]\npre_push = "exit 9"'),
+    ])
+
+    assert main(["--config", str(tmp_path / "config.toml"), "--json", "--no-confirm", "sync", "--commit"]) == 1
+
+    [item] = json.loads(capsys.readouterr().out)["commit_work"]
+    assert (item["selected"], item["result"]) == (True, None)

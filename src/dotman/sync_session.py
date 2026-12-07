@@ -1478,14 +1478,14 @@ class ProposalSession:
                 continue
             repo = option.repo
             sources = self.commit_sources(repo)
+            if not sources:
+                # The selection writes nothing here, so there is no commit to run;
+                # `no-changes` is kept for written sources git records none of.
+                continue
             if not run_completed:
                 # A partial run leaves its writes for the user to inspect before committing.
                 commits.append(RepositoryCommit(repo, "skipped"))
                 steps.append(_commit_step_outcome(repo, "unattempted", skip_reason="earlier-failure"))
-                continue
-            if not sources:
-                commits.append(RepositoryCommit(repo, "no-changes"))
-                steps.append(_commit_step_outcome(repo, "skipped", skip_reason="no-changes"))
                 continue
             commit, step = self._commit_repository(repo, sources)
             commits.append(commit)
@@ -1493,19 +1493,19 @@ class ProposalSession:
         return tuple(commits), tuple(steps)
 
     def _commit_repository(self, repo: str, sources: dict[Path, tuple]) -> tuple[RepositoryCommit, SyncStepOutcome]:
-        root, runtime = self._commit_trees[repo].root, self._context.projection.command_runtime
+        tree, runtime = self._commit_trees[repo], self._context.projection.command_runtime
         step = message = None
         try:
             self.check_cancelled()
             # Decide what the commit records first, so its message names only those targets.
-            committed = committable_paths(root, tuple(sources), runtime)
+            committed = committable_paths(tree, tuple(sources), runtime)
             if not committed:
                 return RepositoryCommit(repo, "no-changes"), _commit_step_outcome(repo, "skipped", skip_reason="no-changes")
             message = self._render_commit_message(repo, sources, committed)
             step = ExecutionStep(repo_name=repo, kind="commit", action="commit", scope_kind="repo",
                                  description=message.splitlines()[0])
             self._emit(StepStarted("repository-commit", step, 1, 1))
-            commit = commit_sources(root, committed, message, runtime)
+            commit = commit_sources(tree, committed, message, runtime)
             outcome = RepositoryCommit(repo, "committed" if commit else "no-changes", commit, message)
             status, skip_reason = ("ok", None) if commit else ("skipped", "no-changes")
         except (KeyboardInterrupt, InterruptedError):
