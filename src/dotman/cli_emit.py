@@ -1115,18 +1115,13 @@ def emit_sync_base(*, detail, operation: str, json_output: bool, use_color: bool
     return 0
 
 
-_PRUNE_FOLDER_LABEL = {"local_override": "local override", "state": "state"}
-
-
 def render_prune_listing(plan: Any, *, heading: str, use_color: bool) -> str:
     """One row per folder and one per repo with unusable Sync Bases.
 
     Sync Base identities may hold control characters, so only counts are shown.
     """
-    label_width = max(len(label) for label in (*_PRUNE_FOLDER_LABEL.values(), "Sync Bases"))
-    rows = [
-        (_PRUNE_FOLDER_LABEL[folder.kind], terminal_safe_line(str(folder.path))) for folder in plan.folders
-    ] + [
+    label_width = len("Sync Bases")
+    rows = [("state", terminal_safe_line(str(folder))) for folder in plan.folders] + [
         ("Sync Bases", f"{unusable.repo_name}: {unusable.corrupt_count} corrupt, {len(unusable.orphaned)} orphaned")
         for unusable in plan.sync_bases
     ]
@@ -1141,7 +1136,7 @@ def _prune_payload(plan: Any, *, mode: str) -> dict[str, Any]:
     return {
         "operation": "prune",
         "mode": mode,
-        "folders": [{"kind": folder.kind, "path": str(folder.path)} for folder in plan.folders],
+        "folders": [str(folder) for folder in plan.folders],
         "sync_bases": [
             {"repo": unusable.repo_name, "corrupt": unusable.corrupt_count, "orphaned": len(unusable.orphaned)}
             for unusable in plan.sync_bases

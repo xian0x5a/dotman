@@ -109,7 +109,7 @@ Current responsibility split:
 - `operation_lock.py` — manager-wide non-blocking real-operation ownership shared by sessions and Push/Pull command workflows
 - `sync_base_lifecycle.py` — configured-policy Base eligibility, applicability inspection, and per-unit checkpoint acknowledgment decisions
 - `sync_base_inspection.py` — metadata-only list/info, exact manager-locked reset, and aggregate doctor diagnostics using shared static resolution and Base applicability; it also collects and discards the unusable Bases `prune` removes
-- `prune.py` — orphan repo folder discovery shared by doctor and prune, and the prune plan and execution under the manager lock
+- `prune.py` — orphan state folder discovery shared by doctor and prune, orphan local override folder discovery for doctor, and the prune plan and execution under the manager lock
 - `sync_base_store.py` — secure per-repository file storage with self-contained Sync Base records and atomic per-unit replacement
 
 Interactive Sync materialization uses one dedicated thread in `sync_deck.py`.

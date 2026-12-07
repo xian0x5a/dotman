@@ -74,6 +74,9 @@ from a renamed one, where the right move is `mv`, not delete.
   (`$XDG_CONFIG_HOME/dotman`) whose name is a valid repo name and that no
   configured repo's local override folder leads to (the same `stat`
   comparison). Links and other names (`.git`, `main.bak`) are not reported.
+- With both XDG homes as one directory, `repos/` also holds state folders:
+  configured repos' state folders count as used, and a folder holding only
+  dotman state names is left to the state side.
 - Prune never deletes them.
 
 ### doctor
@@ -140,11 +143,11 @@ from a renamed one, where the right move is `mv`, not delete.
 5. [x] Scoped tests, then the full suite once.
 6. [x] Independent review; fix findings.
 7. [x] PR closing #381 (#385).
-8. [ ] S2 revision: independent agent rewrites `tests/cli/test_prune.py` from
+8. [x] S2 revision: independent agent rewrites `tests/cli/test_prune.py` from
    this Behavior section; the changed cases fail on cec361b.
-9. [ ] `prune.py` state-only positive rule; doctor local override report;
+9. [x] `prune.py` state-only positive rule; doctor local override report;
    remove the path walk and `declared_path`; `cli_emit` listing and JSON.
-10. [ ] Docs and skill.
+10. [x] Docs and skill.
 11. [ ] Scoped tests, full suite, independent review.
 12. [ ] Update PR #385.
 
@@ -178,3 +181,9 @@ from a renamed one, where the right move is `mv`, not delete.
   Links into `repos/` from elsewhere (inside a checkout, package targets) are
   out of reach and documented; the confirmation list is the safeguard.
 - 2026-12-07: owner chose option S2 (see Intention); plan revised.
+- 2026-12-07: S2 implemented. The test rewrite found that with both XDG homes
+  as one directory, doctor reported state folders as orphan local overrides;
+  fixed. Doctor's own unlistable-state-folder check stays a strict xfail
+  until #384, since older doctor checks crash first. A configured state
+  folder that is a link already fails the Sync Base store (`O_NOFOLLOW`),
+  so prune stops there before deleting anything.

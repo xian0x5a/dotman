@@ -51,16 +51,10 @@ def default_snapshot_root() -> Path:
     return data_home / "dotman" / "snapshots"
 
 
-def expand_declared_path(value: str, *, base_dir: Path | None = None) -> Path:
-    """`~` and `$VAR` expanded and a relative path joined to base_dir; no `..` or link resolved."""
+def expand_path(value: str, *, base_dir: Path | None = None, dereference: bool = True) -> Path:
     expanded = Path(os.path.expandvars(os.path.expanduser(value)))
     if not expanded.is_absolute() and base_dir is not None:
         expanded = base_dir / expanded
-    return expanded
-
-
-def expand_path(value: str, *, base_dir: Path | None = None, dereference: bool = True) -> Path:
-    expanded = expand_declared_path(value, base_dir=base_dir)
     if dereference:
         return expanded.resolve()
     # Managed target paths should keep the user-declared pathname as identity
@@ -161,7 +155,6 @@ def _load_repo_entry(
     return RepoConfig(
         name=repo_name,
         path=expand_path(repo_path_value, base_dir=config_dir),
-        declared_path=expand_declared_path(repo_path_value, base_dir=config_dir),
         order=order_value,
         state_key=state_key,
         state_path=default_repo_state_dir(state_key).resolve(),

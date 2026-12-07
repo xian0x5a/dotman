@@ -1,31 +1,33 @@
-"""`dotman prune`: delete what doctor reports as unowned or unusable.
+"""`dotman prune`: delete the leftovers dotman created that no configured repo uses.
 
-That is local override and state folders no configured repo owns, and the
-corrupt or orphaned Sync Bases of configured repos.
+That is orphan state folders and the corrupt or orphaned Sync Bases of
+configured repos. Doctor also reports orphan local override folders, but prune
+never deletes them: they hold the user's own vars, and dotman cannot tell a
+removed repo from a renamed one, whose folder should move instead.
 """
 
 from __future__ import annotations
 
 import errno
-import os
 import shutil
 import stat
-from collections.abc import Iterator
+from collections.abc import Iterable, Iterator
 from contextlib import contextmanager
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Literal
 
-from dotman.config import default_config_root, validate_repo_name, validate_state_key
+from dotman.config import validate_repo_name
 from dotman.errors import UsageError
 from dotman.models import ManagerConfig
 from dotman.operation_lock import OperationLock
 from dotman.printable import terminal_safe_line
 from dotman.sync_base_inspection import UnusableBases, collect_unusable_sync_bases, discard_unusable_sync_bases
+from dotman.sync_base_store import BASES_DIRECTORY_NAME, LAYOUT_FILE_NAME, LOCK_FILE_NAME
+from dotman.tracking import TRACKED_PACKAGES_FILE_NAME
 
-
-# Linux's limit too: past this many links, a path is a loop (ELOOP).
-MAX_LINKS_PER_PATH = 40
+# Everything dotman writes into a repo's state folder. A folder holding anything
+# else is not dotman's alone, so prune leaves it.
+STATE_FOLDER_ENTRY_NAMES = frozenset({TRACKED_PACKAGES_FILE_NAME, LAYOUT_FILE_NAME, LOCK_FILE_NAME, BASES_DIRECTORY_NAME})
 
 
 class PruneError(ValueError):
@@ -33,14 +35,8 @@ class PruneError(ValueError):
 
 
 @dataclass(frozen=True)
-class OrphanFolder:
-    kind: Literal["local_override", "state"]
-    path: Path
-
-
-@dataclass(frozen=True)
 class PrunePlan:
-    folders: tuple[OrphanFolder, ...]
+    folders: tuple[Path, ...]
     sync_bases: tuple[UnusableBases, ...]
 
     @property
@@ -48,140 +44,45 @@ class PrunePlan:
         return not self.folders and not self.sync_bases
 
 
-def orphan_repo_folders(config: ManagerConfig, *, config_root: Path, state_root: Path) -> tuple[OrphanFolder, ...]:
-    """Folders under `repos/` in the config and state roots that no configured repo owns.
-
-    Entries compare by `lstat` (device, inode), never by name: one entry can
-    have several names (both XDG homes as one directory; repo `Main` and folder
-    `main` on a case-insensitive filesystem). A link is its own entry, so a link
-    to a repo's folder or to an orphan stays distinct from it.
+def orphan_state_folders(config: ManagerConfig, *, state_root: Path) -> tuple[Path, ...]:
+    """State folders that dotman created and no configured repo uses.
 
     Judged against this config only: a second config sharing the state root
     makes the other config's repos look orphaned.
     """
-    repos = config.ordered_repos
-    repo_folders = [
-        *(config_root / "repos" / repo.name for repo in repos),
-        *(state_root / "repos" / repo.state_key for repo in repos),
-    ]
-    kinds: tuple[tuple[Literal["local_override", "state"], Path], ...] = (
-        ("local_override", config_root / "repos"),
-        ("state", state_root / "repos"),
-    )
+    claimed = [state_root / "repos" / repo.state_key for repo in config.ordered_repos]
     try:
-        # What a configured repo uses: its checkout, its folders, and what they hold
-        # (`local.toml` and `tracked-packages.toml` may be links into another folder).
-        used_paths = [
-            *(repo.declared_path for repo in repos),
-            *(path for folder in repo_folders for path in (folder, *_children(folder))),
-        ]
-        seen = set().union(*(_entries_on_the_way(path) for path in used_paths))
-        orphans: list[OrphanFolder] = []
-        for kind, repos_dir in kinds:
-            if not repos_dir.is_dir():
-                continue
-            for entry in sorted(repos_dir.iterdir()):
-                if not _dotman_could_name(kind, entry.name):
-                    continue
-                status = entry.lstat()
-                identity = (status.st_dev, status.st_ino)
-                if identity in seen:
-                    continue
-                if not stat.S_ISDIR(status.st_mode) and (not stat.S_ISLNK(status.st_mode) or _links_to_a_file(entry)):
-                    continue
-                seen.add(identity)
-                orphans.append(OrphanFolder(kind, entry))
+        return tuple(
+            folder for folder in _unclaimed_folders(state_root / "repos", claimed) if _holds_only_dotman_state(folder)
+        )
     except OSError as exc:
         raise PruneError(f"cannot list repo folders: {_os_error_text(exc)}") from exc
-    return tuple(orphans)
 
 
-def _dotman_could_name(kind: Literal["local_override", "state"], name: str) -> bool:
-    """Whether dotman could have made a folder with this name on this side of `repos/`.
+def orphan_local_override_folders(config: ManagerConfig, *, config_root: Path, state_root: Path) -> tuple[Path, ...]:
+    """Local override folders, named like a repo, that no configured repo uses. Doctor only.
 
-    Hidden entries belong to other tools: a git backup rooted at `repos/` keeps
-    its `.git` there, and Syncthing its `.stversions`.
+    With both XDG homes as one directory, `repos/` also holds the state folders:
+    a configured repo's state folder is in use, and an orphan one is reported as
+    state, so neither counts here.
     """
-    if name.startswith("."):
-        return False
+    claimed = [
+        *(config_root / "repos" / repo.name for repo in config.ordered_repos),
+        *(state_root / "repos" / repo.state_key for repo in config.ordered_repos),
+    ]
     try:
-        if kind == "local_override":
-            validate_repo_name(name)
-            return True
-        # validate_state_key strips; a padded name is not one it returns.
-        return validate_state_key(name, repo_name=name) == name
-    except UsageError:
-        return False
-
-
-def _children(folder: Path) -> list[Path]:
-    try:
-        return list(folder.iterdir())
+        return tuple(
+            folder
+            for folder in _unclaimed_folders(config_root / "repos", claimed)
+            if _is_repo_name(folder.name) and not _holds_only_dotman_state(folder)
+        )
     except OSError as exc:
-        # A missing folder, a file, or a link loop holds nothing.
-        if exc.errno in (errno.ENOENT, errno.ENOTDIR, errno.ELOOP):
-            return []
-        raise
-
-
-def _entries_on_the_way(path: Path) -> set[tuple[int, int]]:
-    """Every entry a path passes through: each folder, each link, and the target.
-
-    A repo's folder can be a link through other links and folders under
-    `repos/` (`main -> current -> actual_main`, `main -> archive/main`,
-    `main -> wrapper/sub/../../actual_main`). Deleting any entry on the way cuts
-    the repo off from its files, so the path is walked one entry at a time, as
-    the kernel resolves it, instead of jumping to its real path. A path that
-    leads nowhere keeps what it passed through.
-    """
-    absolute = path.absolute()
-    # Holds no link, so its parent is what `..` names.
-    folder = Path(absolute.anchor)
-    remaining = list(absolute.parts[1:])
-    entries: set[tuple[int, int]] = set()
-    links_followed = 0
-    while remaining:
-        part = remaining.pop(0)
-        # `folder / ".."`, not `folder.parent`: like the kernel, taking `..` needs search permission on folder.
-        candidate = folder / part
-        try:
-            status = candidate.lstat()
-        except (FileNotFoundError, NotADirectoryError):
-            break
-        entries.add((status.st_dev, status.st_ino))
-        if stat.S_ISLNK(status.st_mode):
-            links_followed += 1
-            if links_followed > MAX_LINKS_PER_PATH:
-                break
-            target = Path(os.readlink(candidate))
-            if target.is_absolute():
-                folder = Path(target.anchor)
-                remaining = [*target.parts[1:], *remaining]
-            else:
-                remaining = [*target.parts, *remaining]
-        elif stat.S_ISDIR(status.st_mode):
-            folder = folder.parent if part == ".." else candidate
-        else:
-            # A file ends the path; anything after it leads nowhere.
-            break
-    return entries
-
-
-def _links_to_a_file(link: Path) -> bool:
-    # A link to a regular file is not a repo folder. Any other link (to a
-    # directory, dangling, or into an unreadable folder) is one, and unlinking
-    # it never touches its target.
-    try:
-        return stat.S_ISREG(link.stat().st_mode)
-    except OSError:
-        return False
+        raise PruneError(f"cannot list repo folders: {_os_error_text(exc)}") from exc
 
 
 def plan_prune(context) -> PrunePlan:
     return PrunePlan(
-        folders=orphan_repo_folders(
-            context.config, config_root=default_config_root(), state_root=context.tracked_state.state_root
-        ),
+        folders=orphan_state_folders(context.config, state_root=context.tracked_state.state_root),
         sync_bases=collect_unusable_sync_bases(context),
     )
 
@@ -204,25 +105,63 @@ def execute_prune(context, plan: PrunePlan) -> int:
     """
     for folder in plan.folders:
         try:
-            _delete_folder(folder.path)
+            # rmtree refuses a link, so a folder swapped for one during the prompt stops prune.
+            shutil.rmtree(folder)
+        except FileNotFoundError:
+            # Gone since the plan, e.g. during the prompt.
+            continue
         except OSError as exc:
             raise PruneError(f"cannot delete repo folder: {_os_error_text(exc)}; prune stopped there") from exc
     return discard_unusable_sync_bases(context, plan.sync_bases)
 
 
+def _unclaimed_folders(repos_dir: Path, claimed_paths: Iterable[Path]) -> list[Path]:
+    """Real directories in repos_dir that no claimed path leads to.
+
+    Compared by device and inode, not by name: on a case-insensitive filesystem
+    `repos/Main` leads to the folder `main`, and a claimed path can be a link, or
+    a chain of links, to another folder here. A link is never a candidate:
+    dotman never creates one.
+    """
+    in_use = {identity for path in claimed_paths if (identity := _target_identity(path)) is not None}
+    try:
+        entries = sorted(repos_dir.iterdir())
+    except OSError as exc:
+        if exc.errno in (errno.ENOENT, errno.ENOTDIR):
+            return []
+        raise
+    folders: list[Path] = []
+    for entry in entries:
+        status = entry.lstat()
+        if stat.S_ISDIR(status.st_mode) and (status.st_dev, status.st_ino) not in in_use:
+            folders.append(entry)
+    return folders
+
+
+def _target_identity(path: Path) -> tuple[int, int] | None:
+    """The directory entry path leads to, following links as dotman does when it opens it."""
+    try:
+        status = path.stat()
+    except OSError as exc:
+        # A path that leads nowhere claims nothing.
+        if exc.errno in (errno.ENOENT, errno.ENOTDIR, errno.ELOOP):
+            return None
+        raise
+    return (status.st_dev, status.st_ino)
+
+
+def _holds_only_dotman_state(folder: Path) -> bool:
+    return all(child.name in STATE_FOLDER_ENTRY_NAMES for child in folder.iterdir())
+
+
+def _is_repo_name(name: str) -> bool:
+    try:
+        validate_repo_name(name)
+    except UsageError:
+        return False
+    return True
+
+
 def _os_error_text(exc: OSError) -> str:
     location = "" if exc.filename is None else f"{terminal_safe_line(str(exc.filename))}: "
     return f"{location}{exc.strerror or exc}"
-
-
-def _delete_folder(folder: Path) -> None:
-    # lstat, so a link is never followed: its target may be a backup.
-    try:
-        mode = folder.lstat().st_mode
-    except FileNotFoundError:
-        # Gone since the plan, e.g. during the prompt.
-        return
-    if stat.S_ISDIR(mode):
-        shutil.rmtree(folder)
-    else:
-        folder.unlink()
