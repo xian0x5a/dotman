@@ -13,7 +13,8 @@ from dotman.config import load_manager_config
 from dotman.engine import DotmanEngine
 from dotman.models import DEFAULT_COMMIT_MESSAGE, ResolvedSyncTarget
 from dotman.sync_commit import CommitFailed, commit_sources, committable_paths, probe_work_tree, render_commit_message
-from dotman.sync_session import BatchSetApproval, Preview, SetApproval, SetCommit, SetResolutionIntent
+from dotman.sync_session import BatchSetApproval, Preview, SessionOpenFailed, SetApproval, SetCommit, SetResolutionIntent
+from tests.engine.test_sync_directory_observation import directory_engine, put
 from tests.engine.test_sync_session import make_engine
 from tests.helpers import write_named_manager_config
 
@@ -606,3 +607,105 @@ def test_committable_paths_keeps_a_source_below_a_directory_that_cannot_be_liste
         assert committable_paths(tree, (source,), runtime) == (source,)
     finally:
         (root / "pkg/sub").chmod(0o755)
+
+
+NON_UTF8 = os.fsdecode(b"caf\xe9")
+
+
+def commit_all(repo, message="fixture"):
+    git(repo, "add", "-A")
+    git(repo, "-c", "user.name=Test", "-c", "user.email=test@example.test", "commit", "-qm", message)
+
+
+def git_bytes(repo, *args) -> bytes:
+    return subprocess.run(("git", *args), cwd=repo, check=True, capture_output=True).stdout
+
+
+def test_pull_commits_a_non_utf8_name_git_reports_below_a_written_source(tmp_path, monkeypatch):
+    engine = directory_engine(tmp_path, monkeypatch)
+    repo, tree = tmp_path / "repo", tmp_path / "repo/packages/app/tree"
+    put(tree, f"sub/{NON_UTF8}")
+    put(tree, "keep")
+    commit_all(repo)
+    (tree / "sub" / NON_UTF8).unlink()
+    put(tmp_path / "live/tree", "keep")
+    put(tmp_path / "live/tree", "sub", b"now a file")
+    with engine.open_pull_session(engine.resolve_sync_scope(), commit=True) as session:
+        result = session.execute().result
+    assert result.status == "completed", result
+    assert [commit.status for commit in result.commits] == ["committed"]
+    assert git_bytes(repo, "show", "--name-status", "-z", "--format=", "HEAD").split(b"\0")[:-1] == [
+        b"A", b"packages/app/tree/sub", b"D", b"packages/app/tree/sub/caf\xe9",
+    ]
+    assert git_bytes(repo, "status", "--porcelain", "-z", "--", "packages/app/tree") == b""
+
+
+def test_pull_commits_a_source_whose_own_name_is_not_utf8(tmp_path, monkeypatch):
+    make_engine(tmp_path, monkeypatch, [("file", "both", b"repo", b"live", "")])
+    repo, package = tmp_path / "repo", tmp_path / "repo/packages/app"
+    manifest = package / "package.toml"
+    manifest.write_text(manifest.read_text().replace('source = "file"', 'source = "$MY_SRC"'))
+    (package / "file").rename(package / NON_UTF8)
+    commit_all(repo)
+    monkeypatch.setenv("MY_SRC", NON_UTF8)
+    engine = DotmanEngine.from_config_path(tmp_path / "config.toml")
+    with engine.open_pull_session(engine.resolve_sync_scope(), commit=True) as session:
+        result = session.execute().result
+    assert result.status == "completed", result
+    assert (package / NON_UTF8).read_bytes() == b"live"
+    assert git_bytes(repo, "show", "--name-status", "-z", "--format=", "HEAD").split(b"\0")[:-1] == [
+        b"M", b"packages/app/caf\xe9",
+    ]
+
+
+def test_pull_commits_through_a_repo_path_behind_a_non_utf8_directory(tmp_path, monkeypatch):
+    make_engine(tmp_path, monkeypatch, [("file", "both", b"repo", b"live", "")])
+    repo, outer = tmp_path / "repo", tmp_path / "outer"
+    (repo / ".git").rename(tmp_path / "old-git")
+    outer.mkdir()
+    git(outer, "init", "-q")
+    (outer / NON_UTF8).mkdir()
+    repo.rename(outer / NON_UTF8 / "repo")
+    repo.symlink_to(outer / NON_UTF8 / "repo")
+    commit_all(outer)
+    engine = DotmanEngine.from_config_path(tmp_path / "config.toml")
+    opened = engine.open_pull_session(engine.resolve_sync_scope(), commit=True)
+    assert not isinstance(opened, SessionOpenFailed), opened
+    with opened as session:
+        result = session.execute().result
+    assert result.status == "completed", result
+    assert git_bytes(outer, "show", "--name-only", "-z", "--format=", "HEAD").split(b"\0")[:-1] == [
+        b"caf\xe9/repo/packages/app/file",
+    ]
+
+
+def test_pull_commits_onto_a_non_utf8_branch(tmp_path, monkeypatch):
+    make_engine(tmp_path, monkeypatch, [("file", "both", b"repo", b"live", "")])
+    repo, branch = tmp_path / "repo", b"feat/caf\xe9"
+    subprocess.run((b"git", b"checkout", b"-qb", branch), cwd=repo, check=True)
+    engine = DotmanEngine.from_config_path(tmp_path / "config.toml")
+    opened = engine.open_pull_session(engine.resolve_sync_scope(), commit=True)
+    assert not isinstance(opened, SessionOpenFailed), opened
+    with opened as session:
+        assert [option.branch for option in session.view.commit_options] == [os.fsdecode(branch)]
+        result = session.execute().result
+    assert result.status == "completed", result
+    assert git_bytes(repo, "rev-parse", "--short", b"refs/heads/" + branch).strip().decode() == result.commits[0].commit
+
+
+def test_pull_reports_a_failed_commit_whose_git_error_is_not_utf8(tmp_path, monkeypatch):
+    make_engine(tmp_path, monkeypatch, [("file", "both", b"repo", b"live", "")])
+    repo = tmp_path / "repo"
+    hook = repo / ".git/hooks/pre-commit"
+    hook.write_text("#!/bin/sh\nprintf 'caf\\351\\n' >&2\nexit 1\n")
+    hook.chmod(0o755)
+    head = git(repo, "rev-parse", "HEAD")
+    engine = DotmanEngine.from_config_path(tmp_path / "config.toml")
+    with engine.open_pull_session(engine.resolve_sync_scope(), commit=True) as session:
+        result = session.execute().result
+    assert result.status == "failed", result
+    [commit] = result.commits
+    assert commit.status == "failed"
+    assert commit.error.startswith("git commit failed")
+    assert os.fsdecode(b"caf\xe9") in commit.error
+    assert git(repo, "rev-parse", "HEAD") == head

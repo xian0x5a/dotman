@@ -108,8 +108,8 @@ def probe_work_tree(path: Path, runtime: CommandRuntime) -> GitWorkTree | None:
         return None
     raise_for_command_interruption(branch)
     # Unstripped: the prefix line is empty at the top level, and a directory name may end in a space.
-    prefix = top.stdout_text.split("\n")[1]
-    return GitWorkTree(path, branch.stdout_text.strip() or None if branch.exit_code == 0 else None, prefix)
+    prefix = _git_text(top.stdout).split("\n")[1]
+    return GitWorkTree(path, _git_text(branch.stdout).strip() or None if branch.exit_code == 0 else None, prefix)
 
 
 def committable_paths(tree: GitWorkTree, paths: Sequence[Path], runtime: CommandRuntime) -> tuple[Path, ...]:
@@ -215,7 +215,7 @@ def _changes_to_record(
     # git and dotman disagree about where the repo is, and committing the rest
     # would leave that file out unseen.
     if stray := next((name for _, name in named if not name.startswith(tree.prefix)), None):
-        raise CommitFailed(f"git status reported {stray!r} outside {tree.prefix!r}")
+        raise CommitFailed(f"git status reported '{stray}' outside '{tree.prefix}'")
     entries = [(index_status, name.removeprefix(tree.prefix)) for index_status, name in named]
     to_stage = tuple(dict.fromkeys(name for index_status, name in entries if index_status != "D"))
     # A staged deletion is already in the index; it needs recording, not staging.
@@ -233,7 +233,16 @@ def _git_request(cwd: Path, *args: str, message: str | None = None) -> CommandRe
 def _git(runtime: CommandRuntime, cwd: Path, *args: str, message: str | None = None) -> str:
     result = runtime.run(_git_request(cwd, *args, message=message))
     raise_for_command_interruption(result)
+    stdout = _git_text(result.stdout)
     if result.exit_code != 0:
-        detail = first_output_line(result.stderr_text, result.stdout_text) or f"exited with status {result.exit_code}"
+        detail = first_output_line(_git_text(result.stderr), stdout) or f"exited with status {result.exit_code}"
         raise CommitFailed(f"git {args[0]} failed: {detail}")
-    return result.stdout_text
+    return stdout
+
+
+def _git_text(output: bytes) -> str:
+    # git prints names as raw bytes, and they need not be UTF-8. Decoding them
+    # the way Python decodes file names keeps every byte: a name passed back to
+    # git, or used as a path, is the same file, and output escapes it like any
+    # other text from outside dotman.
+    return os.fsdecode(output)
