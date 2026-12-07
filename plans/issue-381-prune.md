@@ -37,9 +37,10 @@ so `reset` means "discard something valid on purpose" and `prune` means
   there is an orphan when no configured repo owns it: no repo with that name
   for local overrides, no repo with that `state_key` for state. Regular files
   are not repo folders and are left alone.
-- Ownership compares `parent.resolve() / name`, so when both XDG homes are one
-  directory, a repo's local override folder is not mistaken for an orphan state
-  folder (and vice versa), and one folder is listed once.
+- Ownership compares file identity (device and inode; the resolved path when
+  nothing is there to stat), so a folder a repo owns under another name is kept:
+  both XDG homes as one directory, a case-insensitive filesystem (`Main` vs
+  `main`), or a link to the repo's folder. One folder is listed once.
 - Orphans are judged against the config in use. A second config sharing the
   state root makes the other config's repos look orphaned; doctor already
   reports their tracked rows the same way. The confirmation lists every folder.

@@ -91,10 +91,19 @@ def execute_prune(context, plan: PrunePlan) -> int:
     return discard_unusable_sync_bases(context, plan.sync_bases)
 
 
-def _folder_identity(folder: Path) -> Path:
-    # With one directory as both XDG homes, a repo's local override folder and
-    # another repo's state folder can be one folder under two names.
-    return folder.parent.resolve() / folder.name
+def _folder_identity(folder: Path) -> object:
+    """Which folder a path names, so a folder a repo owns is never taken for an orphan.
+
+    One folder can have several names: both XDG homes may be one directory, a
+    case-insensitive filesystem gives repo `Main` the folder `main`, and a link
+    may point at a repo's folder.
+    """
+    try:
+        status = folder.stat()
+    except OSError:
+        # Absent, or a dangling link: nothing to compare but the name.
+        return folder.parent.resolve() / folder.name
+    return (status.st_dev, status.st_ino)
 
 
 def _delete_folder(folder: Path) -> None:

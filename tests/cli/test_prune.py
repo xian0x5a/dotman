@@ -388,3 +388,16 @@ def test_reset_sync_base_requires_a_unit(tmp_path, monkeypatch):
     with pytest.raises(SystemExit) as caught:
         run(engine, "reset", "sync-base")
     assert caught.value.code == 2
+
+
+def test_a_folder_that_is_a_configured_repo_folder_under_another_name_is_not_an_orphan(tmp_path, monkeypatch):
+    # A case-insensitive filesystem gives repo `Main` the folder `main`; a link to
+    # the repo's folder is the same case on any filesystem.
+    engine = fixture_engine(tmp_path, monkeypatch)
+    owned = make_dir(config_repos() / "main")
+    alias = config_repos() / "alias"
+    alias.symlink_to(owned, target_is_directory=True)
+
+    assert run(engine, "--no-confirm", "prune") == 0
+
+    assert alias.is_symlink() and owned.exists()

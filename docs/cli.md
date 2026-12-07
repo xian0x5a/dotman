@@ -462,7 +462,7 @@ dotman [--json] [--no-confirm] prune [-d | --dry-run]
 
 `prune` deletes what `doctor` reports as unowned or unusable:
 
-- local override folders (`$XDG_CONFIG_HOME/dotman/repos/<name>/`) whose name no configured repo has, and state folders (`$XDG_STATE_HOME/dotman/repos/<state_key>/`, tracked packages and Sync Bases) whose name no configured repo uses as `state_key`. Removing a repo from config, renaming it, or changing its `state_key` leaves such a folder. Regular files under `repos/` are left alone. When both XDG homes are one directory, a folder that one repo owns under either role is kept.
+- local override folders (`$XDG_CONFIG_HOME/dotman/repos/<name>/`) whose name no configured repo has, and state folders (`$XDG_STATE_HOME/dotman/repos/<state_key>/`, tracked packages and Sync Bases) whose name no configured repo uses as `state_key`. Removing a repo from config, renaming it, or changing its `state_key` leaves such a folder. Regular files under `repos/` are left alone. A folder that is a configured repo's folder under another name is kept: both XDG homes may be one directory, a case-insensitive filesystem gives repo `Main` the folder `main`, or a link may point at it.
 - the corrupt and orphaned Sync Bases of configured repos, with the same classification as `doctor` (see [Sync Base workflows](sync-base-storage.md#public-inspection-and-reset)). Unversioned stores are skipped.
 
 Orphans are judged against the config in use. A second config file (`--config`) that shares the state root makes the other config's repos look orphaned, as `doctor` already reports their tracked rows.
