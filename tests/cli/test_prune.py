@@ -441,6 +441,61 @@ def test_prune_keeps_a_folder_holding_what_a_configured_repos_link_points_at(tmp
     assert run(engine, "--no-confirm", "prune") == 0
     assert (nested / "local.toml").is_file()
 
+
+def test_prune_keeps_every_link_in_a_chain_of_links(tmp_path, monkeypatch):
+    engine = fixture_engine(tmp_path, monkeypatch)
+    actual = make_dir(config_repos() / "actual_main")
+    (config_repos() / "current").symlink_to("actual_main", target_is_directory=True)
+    (config_repos() / "main").symlink_to("current", target_is_directory=True)
+
+    assert orphan_checks(engine) == {}
+    for _ in range(2):
+        assert run(engine, "--no-confirm", "prune") == 0
+        assert (config_repos() / "current").is_symlink()
+        assert (actual / "local.toml").is_file()
+
+
+def test_prune_keeps_a_real_folder_holding_the_next_link_of_the_chain(tmp_path, monkeypatch):
+    engine = fixture_engine(tmp_path, monkeypatch)
+    external = make_dir(tmp_path / "external" / "main")
+    wrapper = config_repos() / "wrapper"
+    wrapper.mkdir(parents=True)
+    (wrapper / "link").symlink_to(external, target_is_directory=True)
+    (config_repos() / "main").symlink_to("wrapper/link", target_is_directory=True)
+
+    assert orphan_checks(engine) == {}
+    assert run(engine, "--no-confirm", "prune") == 0
+    assert wrapper.is_dir() and (external / "local.toml").is_file()
+
+
+def test_prune_keeps_the_folders_a_dotdot_link_passes_through(tmp_path, monkeypatch):
+    engine = fixture_engine(tmp_path, monkeypatch)
+    (config_repos() / "wrapper" / "sub").mkdir(parents=True)
+    actual = make_dir(config_repos() / "actual_main")
+    (config_repos() / "main").symlink_to("wrapper/sub/../../actual_main", target_is_directory=True)
+
+    assert orphan_checks(engine) == {}
+    for _ in range(2):
+        assert run(engine, "--no-confirm", "prune") == 0
+        assert (config_repos() / "wrapper").is_dir()
+        assert (actual / "local.toml").is_file()
+
+
+def test_a_configured_repos_broken_link_does_not_stop_prune_deleting_real_orphans(tmp_path, monkeypatch):
+    engine = fixture_engine(tmp_path, monkeypatch)
+    repos = config_repos()
+    repos.mkdir(parents=True)
+    (repos / "stray").write_text("x")  # a regular file cannot be walked through
+    (repos / "main").symlink_to("stray/sub", target_is_directory=True)
+    orphan = make_dir(state_repos() / "oldkey", "tracked-packages.toml")
+
+    # doctor adds an `orphan_folders` check only when the scan fails.
+    assert "orphan_folders" not in {check.key for check in engine.doctor().checks}
+    assert ("orphan_state_dir", str(orphan)) in {(key, str(path)) for key, path in orphan_checks(engine)}
+    assert run(engine, "--no-confirm", "prune") == 0
+    assert not orphan.exists()
+
+
 requires_permissions = pytest.mark.skipif(os.geteuid() == 0, reason="root ignores directory permissions")
 
 
