@@ -1,5 +1,5 @@
 ---
-status: in-progress
+status: done
 ---
 
 # Doctor reports orphan repo folders; `dotman prune` deletes them (#381)
@@ -34,7 +34,8 @@ so `reset` means "discard something valid on purpose" and `prune` means
 
 - Scan the entries of `<config root>/repos/` (`$XDG_CONFIG_HOME/dotman`) and
   `<state root>/repos/` (`$XDG_STATE_HOME/dotman`). A folder there (a
-  directory, a link to one, or a dangling link) is an orphan when no configured
+  directory, a link to one, or a dangling link) whose name dotman could have
+  created there (a valid repo name or `state_key`, not hidden) is an orphan when no configured
   repo owns it: no repo with that name for local overrides, no repo with that
   `state_key` for state. Regular files and links to them are left alone.
 - Ownership compares the entry itself (`lstat` device and inode), never a link's
@@ -109,8 +110,8 @@ so `reset` means "discard something valid on purpose" and `prune` means
    `--unusable`.
 4. [x] Docs: `docs/cli.md`, `docs/sync-base-storage.md`, `docs/sync.md`,
    `docs/config.md`, `docs/code-structure.md`, `skills/dotman/SKILL.md`.
-5. [ ] Scoped tests, then the full suite once.
-6. [ ] Independent review; fix findings.
+5. [x] Scoped tests, then the full suite once.
+6. [x] Independent review; fix findings.
 7. [ ] PR closing #381.
 
 ## Progress
@@ -136,3 +137,9 @@ so `reset` means "discard something valid on purpose" and `prune` means
   were pruned; now the declared checkout path and the folders' entries are
   walked too. `..` is now taken through its folder, so an unsearchable folder
   fails as it does for the kernel.
+- 2026-12-07: review round 5 (Opus): hidden entries (a git backup's `.git`,
+  Syncthing's `.stversions`) and names dotman cannot create (`main.bak` on the
+  config side) were orphans; now skipped. An empty or relative XDG variable
+  rooted dotman in the current directory; now the XDG default, per spec.
+  Links into `repos/` from elsewhere (inside a checkout, package targets) are
+  out of reach and documented; the confirmation list is the safeguard.

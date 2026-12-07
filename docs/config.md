@@ -7,7 +7,7 @@ This reference owns user-level manager configuration. See
 ## Config Path
 
 - Dotman should read user config from `$XDG_CONFIG_HOME/dotman/config.toml`.
-- If `XDG_CONFIG_HOME` is unset, dotman should fall back to `~/.config/dotman/config.toml`.
+- If `XDG_CONFIG_HOME` is unset, empty or relative, dotman should fall back to `~/.config/dotman/config.toml`.
 
 ## Repos
 
@@ -20,6 +20,7 @@ This reference owns user-level manager configuration. See
 - Repo `state_key` values should be unique.
 - If `state_key` is omitted, dotman should default it to the repo name.
 - Dotman should derive the repo state dir as `$XDG_STATE_HOME/dotman/repos/<state_key>/`.
+- If `XDG_STATE_HOME` is unset, empty or relative, dotman should fall back to `~/.local/state/dotman/`.
 - `state_key` must be a non-empty simple key and must not contain path separators, use `.` / `..`, or contain a character that fails `str.isprintable()`. A bad key is a usage error that names the config file.
 - Repo names should be treated as stable identifiers, because dotman also uses the repo name to locate per-repo local overrides under XDG config.
 - A repo name is the `repo` in `repo:package` and a directory under `repos/`, so it follows the package ID rules without namespaces: it must not be blank, contain `\ : @ < > .` or `/`, or contain a character that fails `str.isprintable()`. A bad name is a usage error that names the config file and shows the name with each unprintable character as `\uNNNN`, and it is checked before `state_key`.
@@ -30,7 +31,7 @@ This reference owns user-level manager configuration. See
 
 - Machine-local or private overrides should not live in the repo.
 - Dotman should read optional per-repo local overrides from `$XDG_CONFIG_HOME/dotman/repos/<repo-name>/local.toml`.
-- If `XDG_CONFIG_HOME` is unset, dotman should fall back to `~/.config/dotman/repos/<repo-name>/local.toml`.
+- If `XDG_CONFIG_HOME` is unset, empty or relative, dotman should fall back to `~/.config/dotman/repos/<repo-name>/local.toml`.
 - Local override files are scoped to one configured repo.
 - Per-repo local overrides are limited to `[vars]` data.
 - Local overrides should not redefine package structure or behavior such as targets, hooks, dependencies, groups, or profiles.
@@ -66,7 +67,7 @@ This reference owns user-level manager configuration. See
 - `enabled` is optional and defaults to `true`.
 - `path` is optional and overrides the snapshot storage root.
 - If `path` is omitted, dotman should default snapshot storage to `$XDG_DATA_HOME/dotman/snapshots/`.
-- If `XDG_DATA_HOME` is unset, dotman should fall back to `~/.local/share/dotman/snapshots/`.
+- If `XDG_DATA_HOME` is unset, empty or relative, dotman should fall back to `~/.local/share/dotman/snapshots/`.
 - `max_generations` is optional, must be a positive integer, and defaults to `10`.
 - `max_generations` is count-based retention. Dotman should prune the oldest snapshots when the retained snapshot count exceeds that limit.
 - Snapshot storage is distinct from repo tracked package state. Snapshots belong under data home, while tracked package state stays under state home.

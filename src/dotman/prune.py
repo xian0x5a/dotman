@@ -16,7 +16,8 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Literal
 
-from dotman.config import default_config_root
+from dotman.config import default_config_root, validate_repo_name, validate_state_key
+from dotman.errors import UsageError
 from dotman.models import ManagerConfig
 from dotman.operation_lock import OperationLock
 from dotman.printable import terminal_safe_line
@@ -80,6 +81,8 @@ def orphan_repo_folders(config: ManagerConfig, *, config_root: Path, state_root:
             if not repos_dir.is_dir():
                 continue
             for entry in sorted(repos_dir.iterdir()):
+                if not _dotman_could_name(kind, entry.name):
+                    continue
                 status = entry.lstat()
                 identity = (status.st_dev, status.st_ino)
                 if identity in seen:
@@ -91,6 +94,24 @@ def orphan_repo_folders(config: ManagerConfig, *, config_root: Path, state_root:
     except OSError as exc:
         raise PruneError(f"cannot list repo folders: {_os_error_text(exc)}") from exc
     return tuple(orphans)
+
+
+def _dotman_could_name(kind: Literal["local_override", "state"], name: str) -> bool:
+    """Whether dotman could have made a folder with this name on this side of `repos/`.
+
+    Hidden entries belong to other tools: a git backup rooted at `repos/` keeps
+    its `.git` there, and Syncthing its `.stversions`.
+    """
+    if name.startswith("."):
+        return False
+    try:
+        if kind == "local_override":
+            validate_repo_name(name)
+            return True
+        # validate_state_key strips; a padded name is not one it returns.
+        return validate_state_key(name, repo_name=name) == name
+    except UsageError:
+        return False
 
 
 def _children(folder: Path) -> list[Path]:
