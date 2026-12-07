@@ -10,8 +10,8 @@ This file is an index. Read only the entries your task needs.
 ## Where the docs live
 
 - `README.md`, `docs/...` and `examples/...` are paths in the dotman repo. A dotman checkout is a repo containing `src/dotman/`; there, read them locally.
-- Elsewhere, fetch `https://raw.githubusercontent.com/ewgdg/dotman/<ref>/<path>`. Take `<ref>` from `dotman --version`: the version for a release (`0.9.1`), the hash after `+g` for a dev build (`0.10.5.dev55+ge34356e88` → `e34356e88`), or `main` if neither resolves. Docs at the wrong ref describe flags the installed CLI may lack.
-- To list a directory remotely, use `gh api repos/ewgdg/dotman/contents/<dir>?ref=<ref>`.
+- Elsewhere, fetch `https://raw.githubusercontent.com/xian0x5a/dotman/<ref>/<path>`. Take `<ref>` from `dotman --version`: the version for a release (`0.9.1`), the hash after `+g` for a dev build (`0.10.5.dev55+ge34356e88` → `e34356e88`), or `main` if neither resolves. Docs at the wrong ref describe flags the installed CLI may lack.
+- To list a directory remotely, use `gh api repos/xian0x5a/dotman/contents/<dir>?ref=<ref>`.
 - `§ Heading` names a section inside that file. `references/...` files ship with this skill.
 - For flags, `dotman <command> --help` from the installed CLI is authoritative.
 

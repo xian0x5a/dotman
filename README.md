@@ -25,7 +25,7 @@ workflow = reconcile(derive(intent), host)
 Needs `uv` and `git`, on a UNIX-like system (dotman follows XDG paths).
 
 ```sh
-uv tool install git+https://github.com/ewgdg/dotman.git
+uv tool install git+https://github.com/xian0x5a/dotman.git
 dotman doctor   # check config, repo paths, and dependencies
 ```
 
@@ -34,7 +34,7 @@ dotman doctor   # check config, repo paths, and dependencies
 Clone the repo to try the bundled example under `examples/repo/`:
 
 ```sh
-git clone https://github.com/ewgdg/dotman.git ~/projects/dotman
+git clone https://github.com/xian0x5a/dotman.git ~/projects/dotman
 mkdir -p ~/.config/dotman
 cat > ~/.config/dotman/config.toml <<'EOF'
 [repos.example]
@@ -58,7 +58,7 @@ echo "edited on this machine" >> ~/.config/dotman-example/note.txt
 dotman sync example:note
 ```
 
-For a larger real-world example repo, see [ewgdg/dotfiles](https://github.com/ewgdg/dotfiles).
+For a larger real-world example repo, see [xian0x5a/dotfiles](https://github.com/xian0x5a/dotfiles).
 
 ## Features
 
@@ -106,4 +106,4 @@ Contributors:
 - Architecture: [`docs/code-structure.md`](docs/code-structure.md)
 - Domain vocabulary: [`GLOSSARY.md`](GLOSSARY.md)
 
-Agents: install the [`dotman` skill](skills/dotman/SKILL.md) with `npx skills add ewgdg/dotman -g`.
+Agents: install the [`dotman` skill](skills/dotman/SKILL.md) with `npx skills add xian0x5a/dotman -g`.
