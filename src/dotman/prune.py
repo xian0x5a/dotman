@@ -6,7 +6,6 @@ corrupt or orphaned Sync Bases of configured repos.
 
 from __future__ import annotations
 
-import errno
 import os
 import shutil
 import stat
@@ -21,6 +20,10 @@ from dotman.models import ManagerConfig
 from dotman.operation_lock import OperationLock
 from dotman.printable import terminal_safe_line
 from dotman.sync_base_inspection import UnusableBases, collect_unusable_sync_bases, discard_unusable_sync_bases
+
+
+# Linux's limit too: past this many links, a path is a loop (ELOOP).
+MAX_LINKS_PER_PATH = 40
 
 
 class PruneError(ValueError):
@@ -46,6 +49,11 @@ class PrunePlan:
 def orphan_repo_folders(config: ManagerConfig, *, config_root: Path, state_root: Path) -> tuple[OrphanFolder, ...]:
     """Folders under `repos/` in the config and state roots that no configured repo owns.
 
+    Entries compare by `lstat` (device, inode), never by name: one entry can
+    have several names (both XDG homes as one directory; repo `Main` and folder
+    `main` on a case-insensitive filesystem). A link is its own entry, so a link
+    to a repo's folder or to an orphan stays distinct from it.
+
     Judged against this config only: a second config sharing the state root
     makes the other config's repos look orphaned.
     """
@@ -58,7 +66,7 @@ def orphan_repo_folders(config: ManagerConfig, *, config_root: Path, state_root:
         ("state", state_root / "repos"),
     )
     try:
-        seen, in_use = _owned_identities(owned_paths)
+        seen = set().union(*(_entries_on_the_way(path) for path in owned_paths))
         orphans: list[OrphanFolder] = []
         for kind, repos_dir in kinds:
             if not repos_dir.is_dir():
@@ -68,10 +76,7 @@ def orphan_repo_folders(config: ManagerConfig, *, config_root: Path, state_root:
                 identity = (status.st_dev, status.st_ino)
                 if identity in seen:
                     continue
-                if stat.S_ISDIR(status.st_mode):
-                    if identity in in_use:
-                        continue
-                elif not stat.S_ISLNK(status.st_mode) or _links_to_a_file(entry):
+                if not stat.S_ISDIR(status.st_mode) and (not stat.S_ISLNK(status.st_mode) or _links_to_a_file(entry)):
                     continue
                 seen.add(identity)
                 orphans.append(OrphanFolder(kind, entry))
@@ -80,38 +85,46 @@ def orphan_repo_folders(config: ManagerConfig, *, config_root: Path, state_root:
     return tuple(orphans)
 
 
-def _owned_identities(owned_paths: list[Path]) -> tuple[set[tuple[int, int]], set[tuple[int, int]]]:
-    """The owned entries, and every directory the repos reach their folders through.
+def _entries_on_the_way(path: Path) -> set[tuple[int, int]]:
+    """Every entry a repo's folder path passes through: each folder, each link, and the target.
 
-    Entries compare by `lstat` (device, inode), never by name: one entry can
-    have several names (both XDG homes as one directory; repo `Main` and folder
-    `main` on a case-insensitive filesystem). A link is its own entry, so a link
-    to a repo's folder or to an orphan stays distinct from it.
-
-    An owned folder can be a link into another folder under `repos/`, even a
-    nested one (`main -> archive/main`). Deleting any directory on the way to
-    its real location deletes the repo's files, so all of them are in use.
+    The repo's folder can be a link through other links and folders under
+    `repos/` (`main -> current -> actual_main`, `main -> archive/main`,
+    `main -> wrapper/sub/../../actual_main`). Deleting any entry on the way cuts
+    the repo off from its files, so the path is walked one entry at a time, as
+    the kernel resolves it, instead of jumping to its real path. A path that
+    leads nowhere keeps what it passed through.
     """
-    owned: set[tuple[int, int]] = set()
-    in_use: set[tuple[int, int]] = set()
-    for path in owned_paths:
+    absolute = path.absolute()
+    # Holds no link, so its parent is what `..` names.
+    folder = Path(absolute.anchor)
+    remaining = list(absolute.parts[1:])
+    entries: set[tuple[int, int]] = set()
+    links_followed = 0
+    while remaining:
+        part = remaining.pop(0)
+        candidate = folder.parent if part == ".." else folder / part
         try:
-            entry = path.lstat()
-        except FileNotFoundError:
-            continue
-        owned.add((entry.st_dev, entry.st_ino))
-        try:
-            # os.path.realpath, not Path.resolve: Python 3.12 raises RuntimeError for a link loop.
-            real = Path(os.path.realpath(path, strict=True))
-        except OSError as exc:
-            # A dangling or looping link leads nowhere.
-            if exc.errno in (errno.ENOENT, errno.ELOOP):
-                continue
-            raise
-        for folder in (real, *real.parents):
-            status = folder.stat()
-            in_use.add((status.st_dev, status.st_ino))
-    return owned, in_use
+            status = candidate.lstat()
+        except (FileNotFoundError, NotADirectoryError):
+            break
+        entries.add((status.st_dev, status.st_ino))
+        if stat.S_ISLNK(status.st_mode):
+            links_followed += 1
+            if links_followed > MAX_LINKS_PER_PATH:
+                break
+            target = Path(os.readlink(candidate))
+            if target.is_absolute():
+                folder = Path(target.anchor)
+                remaining = [*target.parts[1:], *remaining]
+            else:
+                remaining = [*target.parts, *remaining]
+        elif stat.S_ISDIR(status.st_mode):
+            folder = candidate
+        else:
+            # A file ends the path; anything after it leads nowhere.
+            break
+    return entries
 
 
 def _links_to_a_file(link: Path) -> bool:

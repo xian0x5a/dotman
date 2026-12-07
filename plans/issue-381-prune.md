@@ -41,9 +41,13 @@ so `reset` means "discard something valid on purpose" and `prune` means
   target: a folder a repo owns under another name is kept (both XDG homes as one
   directory, a case-insensitive filesystem's `Main` vs `main`), and a link to a
   repo's folder or to an orphan is its own orphan. One entry is listed once.
-- A directory a configured repo's folder links into is in use, and so is
-  every directory on the way to the link's real target (`main -> archive/main`
-  keeps `archive`). A link into an unreadable folder is still an orphan link.
+- Each owned path is walked one entry at a time, as the kernel resolves it,
+  and every link and directory it passes through is kept
+  (`main -> current -> actual_main`, `main -> archive/main`,
+  `main -> wrapper/sub/../../actual_main`). A path that leads nowhere
+  (missing entry, a file midway, more than 40 links) keeps what it passed;
+  any other error is a `PruneError`. An unowned link into an unreadable
+  folder is still an orphan link.
 - A `repos/` folder that cannot be listed, or a folder that cannot be deleted,
   is a `PruneError` (exit 1); deletion stops there. Doctor turns a listing
   failure into a failed `orphan_folders` check, where earlier doctor checks
@@ -118,3 +122,8 @@ so `reset` means "discard something valid on purpose" and `prune` means
   files; directories on the way to each owned folder's real path are now in
   use. Entry type now comes from `lstat` first, so a link into an unreadable
   folder no longer breaks the scan.
+- 2026-12-07: review round 3: protecting only the real path and its ancestors
+  missed chained links (`main -> current -> actual_main`), a folder holding
+  the next link, and `..` paths, and `os.path.realpath` differs between
+  Python 3.12 and 3.13. Replaced by walking each owned path entry by entry
+  (fresh design after three review rounds).
