@@ -89,4 +89,5 @@ def _git_core_editor() -> str | None:
         return None
     if result.exit_code != 0:
         return None
-    return result.stdout_text.strip() or None
+    # Decoded like $EDITOR, so a path that is not UTF-8 still names its file.
+    return os.fsdecode(result.stdout).strip() or None

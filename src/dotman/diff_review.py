@@ -250,7 +250,8 @@ def _git_configured_pager_command() -> str | None:
             return None
         raise_for_command_interruption(result)
         if result.exit_code == 0:
-            pager = result.stdout_text.strip()
+            # Decoded like $PAGER, so a path that is not UTF-8 still names its file.
+            pager = os.fsdecode(result.stdout).strip()
             if pager:
                 return pager
     return None
