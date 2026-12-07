@@ -48,7 +48,7 @@ def test_hook_step_env_is_planned_env_plus_no_confirm_policy(no_confirm: bool, e
 @pytest.mark.parametrize("interactive", [False, True])
 def test_hook_step_translates_hook_options_to_runtime_request(interactive: bool, monkeypatch) -> None:
     monkeypatch.setattr(execution, "_require_interactive_terminal_for_hook", lambda: None)
-    runtime = MemoryCommandRuntime([CommandResult(exit_code=7, stdout=b"out", stderr=b"err")])
+    runtime = MemoryCommandRuntime([CommandResult(exit_code=7)])
     step = _hook_step(HookPlan(
         package_id="app", hook_name="pre_push", command="printf result", cwd=Path("/command-cwd"),
         env={"X": "1"}, io="tty" if interactive else "pipe", elevation="intercept",
@@ -56,7 +56,7 @@ def test_hook_step_translates_hook_options_to_runtime_request(interactive: bool,
 
     result = _run_hook_step(step, runtime, stream_output=True)
 
-    assert (result.status, result.stdout, result.stderr) == ("failed", "out", "err")
+    assert result.status == "failed"
     assert result.error == "command exited with status 7"
     request, = runtime.requests
     assert request.command == ShellCommand("printf result")

@@ -41,8 +41,6 @@ class ExecutionStepResult:
     status: str
     skip_reason: str | None = None
     exit_code: int | None = None
-    stdout: str = ""
-    stderr: str = ""
     error: str | None = None
 
 
@@ -137,25 +135,19 @@ def _execute_step(step: ExecutionStep, *, stream_output: bool, no_confirm: bool)
             )
         )
         exit_code = command_result.exit_code
-        stdout = command_result.stdout_text
-        stderr = command_result.stderr_text
         if exit_code == 0:
-            return ExecutionStepResult(step=step, status="ok", exit_code=exit_code, stdout=stdout, stderr=stderr)
+            return ExecutionStepResult(step=step, status="ok", exit_code=exit_code)
         if _is_interrupt_exit_code(exit_code):
             return ExecutionStepResult(
                 step=step,
                 status="interrupted",
                 exit_code=INTERRUPTED_EXIT_CODE,
                 error=f"command interrupted with status {INTERRUPTED_EXIT_CODE}",
-                stdout=stdout,
-                stderr=stderr,
             )
         return ExecutionStepResult(
             step=step,
             status="failed",
             exit_code=exit_code,
-            stdout=stdout,
-            stderr=stderr,
             error=f"command exited with status {exit_code}",
         )
     except Exception as exc:  # noqa: BLE001 - fail-fast execution should surface the original error text.
