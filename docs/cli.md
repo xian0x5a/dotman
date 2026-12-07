@@ -438,11 +438,10 @@ dotman --no-confirm sync main:app.settings
 ## Diagnostics And Catalog Inspection
 
 - `dotman --version` shows the installed build: a release tag such as `0.10.1`, or a development build past it such as `0.10.2.dev3+g1a2b3c4`. The version is fixed at install time, so reinstall to refresh it.
-- `dotman doctor` exits 1 when any check fails. It checks manager configuration, configured repo paths, tracked state, required external tools, the configured editor (a warning when none is found; see [Edit](#edit)), and aggregate corrupt/orphaned Sync Base counts. Store failures include repository, path, and cause; no repair is performed.
+- `dotman doctor` exits 1 when any check fails. It checks manager configuration, configured repo paths, tracked state, required external tools, the configured editor (a warning when none is found; see [Edit](#edit)), aggregate corrupt/orphaned Sync Base counts, and local override or state folders that no configured repo uses (a warning per folder). Store failures include repository, path, and cause; no repair is performed. [Prune](#prune) deletes the orphan state folders and unusable Sync Bases. An orphan local override folder holds your own vars, so doctor only reports it: if you renamed the repo, move the folder to the new name; otherwise delete it.
 - `dotman list sync-bases` lists only currently usable Sync Bases.
 - `dotman info sync-base <sync-unit>` shows metadata and applicability for one exact repo-qualified file target or directory child; unavailable and ineligible results succeed.
 - `dotman reset sync-base <sync-unit>` immediately and idempotently discards one exact Base under the manager operation lock. It has no confirmation, dry-run, fuzzy selection, or scope expansion.
-- `dotman reset sync-base --unusable [repo]` replaces `<sync-unit>` to discard every Sync Base that `doctor` counts as corrupt or orphaned, in the named repo or all repos, under the same lock and without confirmation. Give exactly one of `<sync-unit>` or `--unusable`. Output is the dropped count only: `N unusable Sync Bases reset` (JSON `{"status": "reset", "dropped": N}`).
 - Sync Base inspection never observes drift, runs projections, or accesses Verification Records. See [Sync Base workflows and output](sync-base-storage.md#public-inspection-and-reset).
 - `dotman list repo` lists configured repos in configured order.
 - `dotman list trackables` lists every package and group available across configured repos.
@@ -454,6 +453,29 @@ Examples:
 - `dotman doctor`
 - `dotman list repo`
 - `dotman info trackable main:git`
+
+## Prune
+
+```text
+dotman [--json] [--no-confirm] prune [-d | --dry-run]
+```
+
+`prune` deletes leftovers that dotman created and no configured repo uses:
+
+- orphan state folders (`$XDG_STATE_HOME/dotman/repos/<state_key>/`), left by removing a repo from config, renaming it, or changing its `state_key`. A folder qualifies only when it is a real directory holding nothing but what dotman writes there (`tracked-packages.toml`, `sync-bases.layout`, `sync-bases.lock`, `bases/`), and no configured repo's state folder leads to it. A link is never deleted, and neither is a folder holding anything else. The comparison is by device and inode, so a case-insensitive filesystem's `Main` and `main` are one folder, and a state folder you replaced with a link (`main -> current -> actual_main`) keeps its target.
+- the corrupt and orphaned Sync Bases of configured repos, with the same classification as `doctor` (see [Sync Base workflows](sync-base-storage.md#public-inspection-and-reset)). Unversioned stores are skipped.
+
+`prune` never deletes local override folders (`$XDG_CONFIG_HOME/dotman/repos/<name>/`): they hold your own vars, and dotman cannot tell a removed repo from a renamed one. `doctor` reports them instead.
+
+Orphans are judged against the config in use. A second config file (`--config`) that shares the state root makes the other config's repos look orphaned, as `doctor` already reports their tracked rows.
+
+- `--dry-run` lists what would be deleted and exits 0 without taking the lock.
+- Otherwise `prune` takes the [operation lock](#operation-locking) before it looks and holds it until it has deleted, then lists everything and asks once. Declining deletes nothing and exits 130. `--no-confirm` deletes without asking and prints the list as an `Applying prune` notice. Without a terminal, or under `--json` without `--no-confirm`, it exits 1 and deletes nothing.
+- A folder `prune` cannot list or delete is a runtime error (exit 1); it stops at that folder and leaves the rest.
+- Listing rows: `state <path>` and `Sync Bases <repo>: N corrupt, M orphaned`. Sync Base identities are never printed, because they may hold control characters. The result line is `pruned N folders and M unusable Sync Bases`, or `nothing to prune`.
+- JSON: `{"operation": "prune", "mode": "dry-run" | "execute", "folders": ["<path>", ...], "sync_bases": [{"repo": "...", "corrupt": N, "orphaned": M}]}`.
+
+Examples: `dotman prune --dry-run`, `dotman prune`, `dotman --no-confirm prune`.
 
 ## Profiles
 
@@ -513,6 +535,7 @@ Real `push` and `pull` acquire the manager-wide non-blocking operation lock befo
 planning and hold it through review and execution. Another real Push, Pull or
 engine SyncSession using the same manager state area fails immediately with the
 normal error presentation. Preview does not acquire or create the lock.
+`reset sync-base` and a real `prune` hold the same lock while they delete.
 Restore and unrelated state commands are outside this lock.
 
 ## Push

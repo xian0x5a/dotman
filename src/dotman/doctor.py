@@ -5,8 +5,10 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
+from dotman.config import default_config_root
 from dotman.editor import resolve_editor_command
 from dotman.models import FullSpecSelector, TrackedPackageEntryIssue
+from dotman.prune import PruneError, orphan_local_override_folders, orphan_state_folders
 from dotman.repository import Repository
 from dotman.tracking import (
     TrackedPackagesFileError,
@@ -87,6 +89,7 @@ def doctor_context(context: TrackedStateContext) -> DoctorSummary:
     )
     orphan_issues, orphan_checks = _collect_orphan_package_entry_issues(context)
     checks.extend(orphan_checks)
+    checks.extend(_doctor_orphan_folder_checks(context))
 
     checks.extend(_doctor_snapshot_checks(context))
 
@@ -380,6 +383,40 @@ def _collect_orphan_package_entry_issues(
             )
 
     return orphan_issues, checks
+
+
+def _doctor_orphan_folder_checks(context: TrackedStateContext) -> list[DoctorCheck]:
+    sides = (
+        (
+            "local_override",
+            lambda: orphan_local_override_folders(
+                context.config, config_root=default_config_root(), state_root=context.state_root
+            ),
+            "orphan local override folder: no configured repo has this name",
+            # It holds the user's own vars, and a renamed repo's folder should move, so prune leaves it.
+            "If you renamed the repo, move it to the new name; otherwise delete it.",
+        ),
+        (
+            "state",
+            lambda: orphan_state_folders(
+                context.config, config_root=default_config_root(), state_root=context.state_root
+            ),
+            "orphan state folder: no configured repo has this state_key",
+            "Run `dotman prune` to delete it.",
+        ),
+    )
+    checks: list[DoctorCheck] = []
+    for kind, find_folders, detail, hint in sides:
+        try:
+            folders = find_folders()
+        except PruneError as exc:
+            checks.append(DoctorCheck(key="orphan_folders", status="failed", detail=str(exc)))
+            continue
+        checks.extend(
+            DoctorCheck(key=f"orphan_{kind}_dir", status="warn", detail=detail, path=folder, hint=hint)
+            for folder in folders
+        )
+    return checks
 
 
 def _doctor_snapshot_checks(context: TrackedStateContext) -> list[DoctorCheck]:

@@ -120,7 +120,7 @@ and non-ASCII spaces such as NBSP or U+3000. Its row shows an escaped stand-in
 or exclude it with an ignore pattern. A Sync Base stored for such a name by an
 older dotman is ignored; `dotman doctor` counts it as corrupt. So is a Sync Base
 stored under an unprintable package, profile or target name, which older dotman
-accepted; `reset sync-base --unusable` drops both.
+accepted; `dotman prune` drops both.
 Repository directory links are never descended or used as ancestors for child
 endpoint reads. Live directory links fail locally in `fail` mode; `follow` mode retains lexical child identities and detects loops.
 Rejected traversal or unknown controls/discovery at an ancestor block every
@@ -610,7 +610,7 @@ Changing between eligible policies preserves the checkpoint.
 Base inspection reports metadata and applicability without Observation,
 projections, or Verification Records. Exact reset discards one Base under the
 manager lock; doctor reports aggregate corrupt/orphaned counts, and
-`reset sync-base --unusable` discards exactly those records.
+`dotman prune` discards exactly those records.
 See [public workflows](sync-base-storage.md#public-inspection-and-reset).
 
 ### Applicability

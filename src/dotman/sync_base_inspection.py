@@ -21,7 +21,7 @@ from dotman.sync_observation import _base_unit, _resolve_inputs
 from dotman.sync_scope import _parse_scope_selector, resolve_sync_scope, sync_unit_identity_bytes
 
 
-UNUSABLE_RESET_HINT = "Run `dotman reset sync-base --unusable` to discard them."
+UNUSABLE_PRUNE_HINT = "Run `dotman prune` to discard them."
 
 
 def _identity(text: str) -> ResolvedSyncTarget:
@@ -175,9 +175,10 @@ def _static_inputs(context):
 
 
 @dataclass(frozen=True)
-class _UnusableBases:
+class UnusableBases:
     """What doctor counts as corrupt or orphaned in one repo's store."""
 
+    repo_name: str
     unreadable_files: int  # corrupt record files whose identity cannot be recovered
     corrupt: tuple[bytes, ...]
     orphaned: tuple[bytes, ...]
@@ -186,9 +187,13 @@ class _UnusableBases:
     def corrupt_count(self) -> int:
         return self.unreadable_files + len(self.corrupt)
 
+    @property
+    def count(self) -> int:
+        return self.corrupt_count + len(self.orphaned)
 
-def _classify_unusable(context, repo, store, inputs, censuses) -> _UnusableBases:
-    """Single source of the corrupt/orphaned verdicts shared by doctor and reset --unusable."""
+
+def _classify_unusable(context, repo, store, inputs, censuses) -> UnusableBases:
+    """Single source of the corrupt/orphaned verdicts shared by doctor and prune."""
     corrupt = []
     orphaned = []
     scanned = store.scan()
@@ -231,31 +236,38 @@ def _classify_unusable(context, repo, store, inputs, censuses) -> _UnusableBases
             # Exclusions and failed discovery cannot prove absence.
             if census.unrestricted and identity.child_path not in dict(census.entries):
                 orphaned.append(record.identity)
-    return _UnusableBases(scanned.corrupt_count, tuple(corrupt), tuple(orphaned))
+    return UnusableBases(repo.config.name, scanned.corrupt_count, tuple(corrupt), tuple(orphaned))
 
 
-def reset_unusable_sync_bases(context, repo_name: str | None):
-    """Discard what doctor flags; those Bases were not usable anyway."""
-    repos = [
-        context.repositories[repo_config.name] for repo_config in context.config.ordered_repos
-        if repo_name in (None, repo_config.name)
-    ]
-    if repo_name is not None and not repos:
-        raise UsageError(f"unknown repo '{repo_name}'")
-    with OperationLock.acquire(context.tracked_state.state_root):
-        inputs = _static_inputs(context)
-        censuses = {}
-        dropped = 0
-        for repo in repos:
-            # Like doctor, leave unversioned stores to the next real operation.
-            if _store_unversioned(context, repo) or not _store_exists(context, repo):
-                continue
-            with _open(context, repo) as store, store.read_transaction():
-                unusable = _classify_unusable(context, repo, store, inputs, censuses)
-            with _open(context, repo, read_only=False) as store:
-                dropped += store.discard_corrupt_files()
-                dropped += sum(store.delete(identity) for identity in (*unusable.corrupt, *unusable.orphaned))
-        return {"status": "reset", "dropped": dropped}
+def collect_unusable_sync_bases(context) -> tuple[UnusableBases, ...]:
+    """Each configured repo's unusable Bases, for repos that have any.
+
+    A caller that discards them holds the manager lock from here on, so the
+    verdicts still hold when it does.
+    """
+    inputs = _static_inputs(context)
+    censuses = {}
+    collected = []
+    for repo_config in context.config.ordered_repos:
+        repo = context.repositories[repo_config.name]
+        # Like doctor, leave unversioned stores to the next real operation.
+        if _store_unversioned(context, repo) or not _store_exists(context, repo):
+            continue
+        with _open(context, repo) as store, store.read_transaction():
+            unusable = _classify_unusable(context, repo, store, inputs, censuses)
+        if unusable.count:
+            collected.append(unusable)
+    return tuple(collected)
+
+
+def discard_unusable_sync_bases(context, collected: tuple[UnusableBases, ...]) -> int:
+    """Discard what doctor flags; those Bases were not usable anyway. Returns the records dropped."""
+    dropped = 0
+    for unusable in collected:
+        with _open(context, context.repositories[unusable.repo_name], read_only=False) as store:
+            dropped += store.discard_corrupt_files()
+            dropped += sum(store.delete(identity) for identity in (*unusable.corrupt, *unusable.orphaned))
+    return dropped
 
 
 def doctor_sync_bases(context):
@@ -283,7 +295,7 @@ def doctor_sync_bases(context):
                 checks.append(DoctorCheck(
                     key=f"sync_bases_{category}", status="warn" if count else "ok",
                     detail=f"{count} {category} Sync Bases", path=path, repo_name=repo.config.name, count=count,
-                    hint=UNUSABLE_RESET_HINT if count else None,
+                    hint=UNUSABLE_PRUNE_HINT if count else None,
                 ))
         except (SyncBaseStoreError, OSError) as exc:
             checks.append(DoctorCheck(

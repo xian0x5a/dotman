@@ -237,7 +237,10 @@ def _doctor_check_category(check: Any) -> str:
         return "environment"
     if check.key in {"repo_path", "profiles"}:
         return "repository"
-    if check.key.startswith("sync_bases_") or check.key in {"state_dir", "tracked_packages_file", "orphan_tracked_packages_file", "snapshots"}:
+    if check.key.startswith("sync_bases_") or check.key in {
+        "state_dir", "tracked_packages_file", "orphan_tracked_packages_file", "orphan_local_override_dir",
+        "orphan_state_dir", "orphan_folders", "snapshots",
+    }:
         return "state"
     return "other"
 
@@ -1112,14 +1115,56 @@ def emit_sync_base(*, detail, operation: str, json_output: bool, use_color: bool
     return 0
 
 
-def emit_unusable_sync_bases_reset(*, result, json_output: bool, use_color: bool) -> int:
+def render_prune_listing(plan: Any, *, heading: str, use_color: bool) -> str:
+    """One row per folder and one per repo with unusable Sync Bases.
+
+    Sync Base identities may hold control characters, so only counts are shown.
+    """
+    label_width = len("Sync Bases")
+    rows = [("state", terminal_safe_line(str(folder))) for folder in plan.folders] + [
+        ("Sync Bases", f"{unusable.repo_name}: {unusable.corrupt_count} corrupt, {len(unusable.orphaned)} orphaned")
+        for unusable in plan.sync_bases
+    ]
+    lines = [f"{heading}:"] + [
+        f"  {cli_style.render_error_metadata_label(label.ljust(label_width), use_color=use_color)}  {value}"
+        for label, value in rows
+    ]
+    return "\n".join(lines)
+
+
+def _prune_payload(plan: Any, *, mode: str) -> dict[str, Any]:
+    return {
+        "operation": "prune",
+        "mode": mode,
+        "folders": [str(folder) for folder in plan.folders],
+        "sync_bases": [
+            {"repo": unusable.repo_name, "corrupt": unusable.corrupt_count, "orphaned": len(unusable.orphaned)}
+            for unusable in plan.sync_bases
+        ],
+    }
+
+
+def emit_prune_preview(*, plan: Any, json_output: bool, use_color: bool) -> int:
     if json_output:
-        print(json.dumps({"operation": "reset-sync-base", **result}, indent=2, sort_keys=True))
+        print(json.dumps(_prune_payload(plan, mode="dry-run"), indent=2, sort_keys=True))
+    elif plan.empty:
+        print("nothing to prune")
+    else:
+        print(render_prune_listing(plan, heading="Prune (dry run)", use_color=use_color))
+    return 0
+
+
+def emit_prune_result(*, plan: Any, dropped_sync_bases: int, json_output: bool, use_color: bool) -> int:
+    if json_output:
+        print(json.dumps(_prune_payload(plan, mode="execute"), indent=2, sort_keys=True))
         return 0
-    # Identities may hold control characters, so only the count is reported.
-    count = result["dropped"]
-    noun = "unusable Sync Base" if count == 1 else "unusable Sync Bases"
-    print(f'{count} {noun} {cli_style.render_sync_term(result["status"], use_color=use_color)}')
+    if plan.empty:
+        print("nothing to prune")
+        return 0
+    folder_count = len(plan.folders)
+    folder_noun = "folder" if folder_count == 1 else "folders"
+    base_noun = "unusable Sync Base" if dropped_sync_bases == 1 else "unusable Sync Bases"
+    print(f"pruned {folder_count} {folder_noun} and {dropped_sync_bases} {base_noun}")
     return 0
 
 

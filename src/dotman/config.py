@@ -21,12 +21,19 @@ class ManagerConfigLoadError(UsageError):
         return self.detail
 
 
+def _xdg_home(variable: str, default: Path) -> Path:
+    # The XDG Base Directory spec: an empty or relative value is invalid and means
+    # the default. Taken as is, "" would put dotman's folders under the current directory.
+    value = os.environ.get(variable, "")
+    return Path(value) if os.path.isabs(value) else default
+
+
 def default_repo_state_dir(state_key: str) -> Path:
     return default_state_root() / "repos" / state_key
 
 
 def default_config_root() -> Path:
-    config_home = Path(os.environ.get("XDG_CONFIG_HOME", Path.home() / ".config"))
+    config_home = _xdg_home("XDG_CONFIG_HOME", Path.home() / ".config")
     return config_home / "dotman"
 
 
@@ -35,12 +42,12 @@ def default_config_path() -> Path:
 
 
 def default_state_root() -> Path:
-    state_home = Path(os.environ.get("XDG_STATE_HOME", Path.home() / ".local" / "state"))
+    state_home = _xdg_home("XDG_STATE_HOME", Path.home() / ".local" / "state")
     return state_home / "dotman"
 
 
 def default_snapshot_root() -> Path:
-    data_home = Path(os.environ.get("XDG_DATA_HOME", Path.home() / ".local" / "share"))
+    data_home = _xdg_home("XDG_DATA_HOME", Path.home() / ".local" / "share")
     return data_home / "dotman" / "snapshots"
 
 

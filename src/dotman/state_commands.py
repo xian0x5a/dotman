@@ -5,13 +5,15 @@ from pathlib import Path
 from typing import Any, Protocol
 
 from dotman import cli_emit
+from dotman.command_runtime import INTERRUPTED_EXIT_CODE
 from dotman.interaction_policy import InteractionRequiredError
 from dotman.add import AddOperationResult, AddReviewResult, prepare_add_to_package, write_add_result
 from dotman.add_resolution import AddResolver
 from dotman.config import default_config_path, load_manager_config
 from dotman.edit_resolution import EditResolver
 from dotman.engine import DotmanEngine
-from dotman.interaction import Interaction
+from dotman.interaction import ConfirmationRequest, Interaction
+from dotman.terminal import emit_interrupt_notice
 from dotman.track_resolution import TrackResolver
 from dotman.ui_context import ui_config_scope
 from dotman.untrack_resolution import (
@@ -42,7 +44,7 @@ class StateCommandRuntime(Protocol):
 
 
 class StateCommandRunner:
-    command_names = frozenset({"track", "untrack", "add", "edit", "reset"})
+    command_names = frozenset({"track", "untrack", "add", "edit", "reset", "prune"})
 
     def __init__(
         self,
@@ -70,11 +72,8 @@ class StateCommandRunner:
 
         engine = self._engine_factory(args.config)
         with ui_config_scope(engine.config.ui):
-            if args.command == "reset" and args.unusable_repo is not None:
-                return cli_emit.emit_unusable_sync_bases_reset(
-                    result=engine.reset_unusable_sync_bases(args.unusable_repo or None),
-                    json_output=args.json_output, use_color=self._use_color,
-                )
+            if args.command == "prune":
+                return self._run_prune(args=args, engine=engine)
             if args.command == "reset":
                 return cli_emit.emit_sync_base(
                     detail=engine.reset_sync_base(args.sync_unit), operation="reset-sync-base",
@@ -108,6 +107,47 @@ class StateCommandRunner:
                 path=resolver.resolve_repo_path(args.repo),
                 missing_editor_label="Repo path",
             )
+
+    def _run_prune(self, *, args: Any, engine: DotmanEngine) -> int:
+        if args.dry_run:
+            return cli_emit.emit_prune_preview(
+                plan=engine.plan_prune(), json_output=args.json_output, use_color=self._use_color
+            )
+        with engine.prune_session() as plan:
+            if plan.empty:
+                dropped_sync_bases = 0
+            elif self._confirm_prune(plan, args=args):
+                dropped_sync_bases = engine.execute_prune(plan)
+            else:
+                emit_interrupt_notice()
+                return INTERRUPTED_EXIT_CODE
+        return cli_emit.emit_prune_result(
+            plan=plan,
+            dropped_sync_bases=dropped_sync_bases,
+            json_output=args.json_output,
+            use_color=self._use_color,
+        )
+
+    def _confirm_prune(self, plan: Any, *, args: Any) -> bool:
+        if args.no_confirm:
+            if not args.json_output:
+                # Like track's Applying notice: nothing else shows which folders went.
+                self._runtime.emit_resolution_message(
+                    "\n" + cli_emit.render_prune_listing(plan, heading="Applying prune", use_color=self._use_color) + "\n"
+                )
+            return True
+        interaction = None if args.json_output else self._runtime.interaction
+        if interaction is None:
+            raise InteractionRequiredError(
+                "prune deletes folders and Sync Bases and needs confirmation; "
+                "pass --no-confirm to delete them, or --dry-run to list them"
+            )
+        return interaction.confirm(
+            ConfirmationRequest(
+                prompt="Delete these? [y/n] ",
+                message="\n" + cli_emit.render_prune_listing(plan, heading="Prune", use_color=self._use_color) + "\n",
+            )
+        )
 
     def _run_track(self, *, args: Any, engine: DotmanEngine) -> int:
         resolution = TrackResolver(

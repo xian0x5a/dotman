@@ -278,9 +278,19 @@ class DotmanEngine:
         from dotman.sync_base_inspection import reset_sync_base
         return reset_sync_base(self._planning_context, identity)
 
-    def reset_unusable_sync_bases(self, repo_name: str | None):
-        from dotman.sync_base_inspection import reset_unusable_sync_bases
-        return reset_unusable_sync_bases(self._planning_context, repo_name)
+    def plan_prune(self):
+        from dotman.prune import plan_prune
+        return plan_prune(self._planning_context)
+
+    def prune_session(self):
+        """Context manager: the prune plan, made and kept under the manager lock."""
+        from dotman.prune import prune_session
+        return prune_session(self._planning_context)
+
+    def execute_prune(self, plan) -> int:
+        """Call inside `prune_session`; returns the Sync Base records dropped."""
+        from dotman.prune import execute_prune
+        return execute_prune(self._planning_context, plan)
 
     def read_effective_tracked_package_entries(self, repo: Repository) -> list[FullSpecSelector]:
         return tracking.read_effective_tracked_package_entries(repo)
