@@ -112,7 +112,7 @@ so `reset` means "discard something valid on purpose" and `prune` means
    `docs/config.md`, `docs/code-structure.md`, `skills/dotman/SKILL.md`.
 5. [x] Scoped tests, then the full suite once.
 6. [x] Independent review; fix findings.
-7. [ ] PR closing #381.
+7. [x] PR closing #381 (#385).
 
 ## Progress
 
