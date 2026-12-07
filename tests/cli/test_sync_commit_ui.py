@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+import subprocess
+
 from textual.widgets import OptionList
 
 from dotman.sync_deck import CommandDeck, SyncDeckApp, WorksetTable
@@ -160,4 +162,18 @@ def test_cursor_marks_only_the_repo_line_in_workset_cursor_colours(tmp_path, mon
                 await pilot.pause()
                 assert not under_cursor(entry_lines(0)[0])
                 assert under_cursor(entry_lines(1)[0])
+        run(interact())
+
+
+def test_commit_list_escapes_a_branch_name_that_is_not_utf8(tmp_path, monkeypatch):
+    engine = make_engine(tmp_path, monkeypatch, TWO_DRIFTED[:1])
+    subprocess.run((b"git", b"checkout", b"-qb", b"feat/caf\xe9"), cwd=tmp_path / "repo", check=True)
+    with engine.open_pull_session(engine.resolve_sync_scope()) as session:
+        app = SyncDeckApp(CommandDeck(session, use_color=False))
+
+        async def interact():
+            async with app.run_test(size=(100, 24)) as pilot:
+                await pilot.press("c")
+                assert "[ ] main@feat/caf\\xe9" in commit_list_lines(app)
+
         run(interact())

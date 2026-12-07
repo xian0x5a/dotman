@@ -687,7 +687,7 @@ def test_pull_commits_onto_a_non_utf8_branch(tmp_path, monkeypatch):
     opened = engine.open_pull_session(engine.resolve_sync_scope(), commit=True)
     assert not isinstance(opened, SessionOpenFailed), opened
     with opened as session:
-        assert [option.branch for option in session.view.commit_options] == ["feat/caf\ufffd"]
+        assert [option.branch for option in session.view.commit_options] == [os.fsdecode(branch)]
         result = session.execute().result
     assert result.status == "completed", result
     assert git_bytes(repo, "rev-parse", "--short", b"refs/heads/" + branch).strip().decode() == result.commits[0].commit
