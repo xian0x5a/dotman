@@ -1,8 +1,10 @@
 from __future__ import annotations
 
 import json
+import os
 import subprocess
 import sys
+import unicodedata
 
 import pytest
 
@@ -476,6 +478,9 @@ def init_repo(root, files):
 '''
 
 
+CASEFOLD_TIMEOUT = 60
+
+
 def run_on_casefold_fs(tmp_path, scenario: str) -> dict:
     """Run `scenario` in a mount namespace with a case-insensitive tmpfs at `ci`; it fills `result`.
 
@@ -485,8 +490,12 @@ def run_on_casefold_fs(tmp_path, scenario: str) -> dict:
     mount.mkdir()
     code = CASEFOLD_PRELUDE + "result = {}\n" + scenario + "\nprint(json.dumps(result))\n"
     try:
+        # Namespaces can be refused before Python starts (AppArmor, user.max_user_namespaces=0).
+        probe = subprocess.run(["unshare", "-rm", "true"], capture_output=True, text=True, timeout=CASEFOLD_TIMEOUT)
+        if probe.returncode != 0:
+            pytest.skip(f"cannot create an unprivileged mount namespace: {probe.stderr.strip()}")
         run = subprocess.run(["unshare", "-rm", sys.executable, "-c", code, str(mount)],
-                             capture_output=True, text=True)
+                             capture_output=True, text=True, timeout=CASEFOLD_TIMEOUT)
     except FileNotFoundError:
         pytest.skip("unshare is not installed")
     if run.returncode == 77:
@@ -539,3 +548,61 @@ result["status"] = git(ci / "Repo", "status", "--porcelain").splitlines()
     assert result["head_moved"]
     assert result["committed"] == ["pkg/new.json", "pkg/settings.json"]
     assert result["status"] == []
+
+
+def source_case_scenario(stored, configured, *, delete=False):
+    return f'''
+root = ci / "repo"
+init_repo(root, {{{stored!a}: "old"}})
+(root / {stored!a}).write_text("new")
+if {delete!r}:
+    (root / {stored!a}).unlink()
+tree = probe_work_tree(root, runtime)
+try:
+    committable_paths(tree, (root / {configured!a},), runtime)
+    result["error"] = None
+except CommitFailed as exc:
+    result["error"] = str(exc)
+'''
+
+
+def test_committable_paths_rejects_a_deleted_source_spelled_in_another_case(tmp_path):
+    result = run_on_casefold_fs(tmp_path, source_case_scenario("pkg/old.json", "Pkg/old.json", delete=True))
+
+    assert result["error"] is not None, "committable_paths returned instead of raising"
+    assert "Pkg/old.json" in result["error"]
+    assert "pkg/old.json" in result["error"]
+
+
+def test_committable_paths_rejects_a_case_difference_that_comes_with_a_normalization_difference(tmp_path):
+    stored = unicodedata.normalize("NFD", "caf\u00e9.json")
+    configured = unicodedata.normalize("NFC", "Caf\u00e9.json")
+
+    result = run_on_casefold_fs(tmp_path, source_case_scenario(stored, configured))
+
+    assert result["error"] is not None, "committable_paths returned instead of raising"
+    assert configured in result["error"]
+
+
+def test_committable_paths_accepts_a_source_that_differs_from_disk_only_by_normalization(tmp_path):
+    stored = unicodedata.normalize("NFD", "caf\u00e9.json")
+    configured = unicodedata.normalize("NFC", "caf\u00e9.json")
+
+    result = run_on_casefold_fs(tmp_path, source_case_scenario(stored, configured))
+
+    assert result["error"] is None
+
+
+@pytest.mark.skipif(os.geteuid() == 0, reason="root lists any directory")
+def test_committable_paths_keeps_a_source_below_a_directory_that_cannot_be_listed(tmp_path):
+    root = tmp_path / "repo"
+    init_work_tree(root, {"pkg/sub/f.json": "old"})
+    (root / "pkg/sub/f.json").write_text("new")
+    source = root / "pkg/sub/f.json"
+    runtime = ProductionCommandRuntime()
+    tree = probe_work_tree(root, runtime)
+    (root / "pkg/sub").chmod(0o311)  # enterable, not listable
+    try:
+        assert committable_paths(tree, (source,), runtime) == (source,)
+    finally:
+        (root / "pkg/sub").chmod(0o755)
