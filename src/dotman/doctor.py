@@ -398,7 +398,9 @@ def _doctor_orphan_folder_checks(context: TrackedStateContext) -> list[DoctorChe
         ),
         (
             "state",
-            lambda: orphan_state_folders(context.config, state_root=context.state_root),
+            lambda: orphan_state_folders(
+                context.config, config_root=default_config_root(), state_root=context.state_root
+            ),
             "orphan state folder: no configured repo has this state_key",
             "Run `dotman prune` to delete it.",
         ),

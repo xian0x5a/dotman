@@ -74,9 +74,10 @@ from a renamed one, where the right move is `mv`, not delete.
   (`$XDG_CONFIG_HOME/dotman`) whose name is a valid repo name and that no
   configured repo's local override folder leads to (the same `stat`
   comparison). Links and other names (`.git`, `main.bak`) are not reported.
-- With both XDG homes as one directory, `repos/` also holds state folders:
-  configured repos' state folders count as used, and a folder holding only
-  dotman state names is left to the state side.
+- Only when both XDG homes put `repos/` in one directory (same device and
+  inode) do the two sides see each other: each counts the other kind of
+  configured folder as used, and a folder holding only dotman state names is
+  left to the state side. With separate homes, neither looks at the other.
 - Prune never deletes them.
 
 ### doctor
@@ -185,5 +186,11 @@ from a renamed one, where the right move is `mv`, not delete.
   as one directory, doctor reported state folders as orphan local overrides;
   fixed. Doctor's own unlistable-state-folder check stays a strict xfail
   until #384, since older doctor checks crash first. A configured state
-  folder that is a link already fails the Sync Base store (`O_NOFOLLOW`),
-  so prune stops there before deleting anything.
+  folder that is a broken link already fails the Sync Base store, so prune
+  stops there before deleting anything.
+- 2026-12-07: final review (Neon): the cross-side rule applied even with
+  separate homes (an empty or unreadable orphan local override folder was
+  missed or failed doctor) and only one way when shared (a configured
+  repo's empty local override folder counted as orphan state); now both
+  ways, only for one shared `repos/`. Fixed stale `prune --help` text and
+  three tests that passed without testing their behavior.

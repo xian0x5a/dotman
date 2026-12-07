@@ -389,10 +389,10 @@ def build_parser() -> argparse.ArgumentParser:
 
     prune_parser = subparsers.add_parser(
         "prune",
-        help="Delete orphan repo folders and unusable Sync Bases",
+        help="Delete orphan state folders and unusable Sync Bases",
         description=(
-            "Delete what doctor reports as unowned or unusable: local override and state folders "
-            "no configured repo owns, and corrupt or orphaned Sync Bases"
+            "Delete leftovers dotman created that no configured repo uses: orphan state folders "
+            "and corrupt or orphaned Sync Bases. Local override folders are never deleted"
         ),
     )
     add_dry_run_argument(prune_parser)

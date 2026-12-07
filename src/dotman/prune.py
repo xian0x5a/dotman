@@ -16,7 +16,7 @@ from contextlib import contextmanager
 from dataclasses import dataclass
 from pathlib import Path
 
-from dotman.config import validate_repo_name
+from dotman.config import default_config_root, validate_repo_name
 from dotman.errors import UsageError
 from dotman.models import ManagerConfig
 from dotman.operation_lock import OperationLock
@@ -44,14 +44,17 @@ class PrunePlan:
         return not self.folders and not self.sync_bases
 
 
-def orphan_state_folders(config: ManagerConfig, *, state_root: Path) -> tuple[Path, ...]:
+def orphan_state_folders(config: ManagerConfig, *, config_root: Path, state_root: Path) -> tuple[Path, ...]:
     """State folders that dotman created and no configured repo uses.
 
     Judged against this config only: a second config sharing the state root
     makes the other config's repos look orphaned.
     """
-    claimed = [state_root / "repos" / repo.state_key for repo in config.ordered_repos]
     try:
+        claimed = _state_folders(config, state_root)
+        if _one_repos_dir(config_root, state_root):
+            # An empty local override folder would otherwise pass for dotman state.
+            claimed += _local_override_folders(config, config_root)
         return tuple(
             folder for folder in _unclaimed_folders(state_root / "repos", claimed) if _holds_only_dotman_state(folder)
         )
@@ -60,21 +63,17 @@ def orphan_state_folders(config: ManagerConfig, *, state_root: Path) -> tuple[Pa
 
 
 def orphan_local_override_folders(config: ManagerConfig, *, config_root: Path, state_root: Path) -> tuple[Path, ...]:
-    """Local override folders, named like a repo, that no configured repo uses. Doctor only.
-
-    With both XDG homes as one directory, `repos/` also holds the state folders:
-    a configured repo's state folder is in use, and an orphan one is reported as
-    state, so neither counts here.
-    """
-    claimed = [
-        *(config_root / "repos" / repo.name for repo in config.ordered_repos),
-        *(state_root / "repos" / repo.state_key for repo in config.ordered_repos),
-    ]
+    """Local override folders, named like a repo, that no configured repo uses. Doctor only."""
     try:
+        claimed = _local_override_folders(config, config_root)
+        shared = _one_repos_dir(config_root, state_root)
+        if shared:
+            claimed += _state_folders(config, state_root)
         return tuple(
             folder
             for folder in _unclaimed_folders(config_root / "repos", claimed)
-            if _is_repo_name(folder.name) and not _holds_only_dotman_state(folder)
+            # In a shared `repos/`, a folder of dotman state alone is the state side's to report.
+            if _is_repo_name(folder.name) and not (shared and _holds_only_dotman_state(folder))
         )
     except OSError as exc:
         raise PruneError(f"cannot list repo folders: {_os_error_text(exc)}") from exc
@@ -82,7 +81,9 @@ def orphan_local_override_folders(config: ManagerConfig, *, config_root: Path, s
 
 def plan_prune(context) -> PrunePlan:
     return PrunePlan(
-        folders=orphan_state_folders(context.config, state_root=context.tracked_state.state_root),
+        folders=orphan_state_folders(
+            context.config, config_root=default_config_root(), state_root=context.tracked_state.state_root
+        ),
         sync_bases=collect_unusable_sync_bases(context),
     )
 
@@ -113,6 +114,20 @@ def execute_prune(context, plan: PrunePlan) -> int:
         except OSError as exc:
             raise PruneError(f"cannot delete repo folder: {_os_error_text(exc)}; prune stopped there") from exc
     return discard_unusable_sync_bases(context, plan.sync_bases)
+
+
+def _state_folders(config: ManagerConfig, state_root: Path) -> list[Path]:
+    return [state_root / "repos" / repo.state_key for repo in config.ordered_repos]
+
+
+def _local_override_folders(config: ManagerConfig, config_root: Path) -> list[Path]:
+    return [config_root / "repos" / repo.name for repo in config.ordered_repos]
+
+
+def _one_repos_dir(config_root: Path, state_root: Path) -> bool:
+    """Whether both XDG homes put `repos/` in one directory, which then holds both kinds of folder."""
+    identity = _target_identity(config_root / "repos")
+    return identity is not None and identity == _target_identity(state_root / "repos")
 
 
 def _unclaimed_folders(repos_dir: Path, claimed_paths: Iterable[Path]) -> list[Path]:

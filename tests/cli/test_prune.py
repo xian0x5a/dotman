@@ -209,6 +209,31 @@ def test_shared_xdg_home_reports_each_folder_on_its_own_side_only(tmp_path, monk
         ("orphan_local_override_dir", old_override),
     }
 
+
+def test_shared_xdg_home_keeps_a_configured_repos_empty_local_override_folder(tmp_path, monkeypatch):
+    engine = fixture_engine(tmp_path, monkeypatch)
+    write_named_manager_config_with_state_keys(tmp_path, {"main": tmp_path / "repo"}, state_keys={"main": "m"})
+    shared = tmp_path / "shared"
+    monkeypatch.setenv("XDG_CONFIG_HOME", str(shared))
+    monkeypatch.setenv("XDG_STATE_HOME", str(shared))
+    repos = shared / "dotman" / "repos"
+    make_dir(repos / "m", "tracked-packages.toml")
+    local = repos / "main"
+    local.mkdir()  # empty, as `dotman edit local` leaves it when the editor exits unsaved
+    engine = engine.from_config_path(engine.config.config_path)
+
+    assert checks_of(engine, "orphan_state_dir", "orphan_local_override_dir") == {}
+    assert run(engine, "--no-confirm", "prune") == 0
+    assert local.is_dir()
+
+
+def test_doctor_reports_an_empty_orphan_local_override_folder(tmp_path, monkeypatch):
+    engine = fixture_engine(tmp_path, monkeypatch)
+    gone = config_repos() / "gone"
+    gone.mkdir(parents=True)
+
+    assert set(checks_of(engine, "orphan_local_override_dir")) == {("orphan_local_override_dir", gone)}
+
 def test_unusable_sync_base_hint_points_at_prune(tmp_path, monkeypatch):
     engine = fixture_engine(tmp_path, monkeypatch)
     store_record(engine, identity=LEGACY_NON_CANONICAL)
@@ -401,7 +426,9 @@ def test_unattended_prune_without_no_confirm_fails_and_deletes_nothing(tmp_path,
     engine = fixture_engine(tmp_path, monkeypatch)
     state = seed_everything(engine)
 
-    code = run(engine, "prune", json_output=json_output)
+    # Under --json, give prune a way to ask, so only --json itself can refuse.
+    interaction = ScriptedInteraction(confirmations=[True]) if json_output else None
+    code = run(engine, "prune", interaction=interaction, json_output=json_output)
 
     assert code == 1
     assert state.is_dir()
@@ -527,6 +554,7 @@ def test_prune_keeps_a_state_folder_reached_through_a_link_outside_repos(tmp_pat
     link_main_state_to(external)
 
     assert run(engine, "--no-confirm", "prune") == 0
+    assert (state_repos() / "main").is_symlink()
     assert (external / "tracked-packages.toml").is_file()
 
 
@@ -550,7 +578,7 @@ def test_a_configured_state_folder_that_leads_nowhere_claims_nothing(tmp_path, m
     # doctor adds an `orphan_folders` check only when the scan fails.
     assert "orphan_folders" not in {check.key for check in engine.doctor().checks}
     assert ("orphan_state_dir", orphan) in orphan_checks(engine)
-    # prune itself stops before deleting: the Sync Base store refuses a state folder that is a link.
+    # prune itself stops before deleting: the Sync Base store fails on a state folder that is a broken link.
 
 
 def test_a_configured_local_override_link_claims_its_target_for_doctor(tmp_path, monkeypatch):
@@ -560,19 +588,6 @@ def test_a_configured_local_override_link_claims_its_target_for_doctor(tmp_path,
     (config_repos() / "main").symlink_to("current", target_is_directory=True)
 
     assert checks_of(engine, "orphan_local_override_dir") == {}
-
-
-def test_a_case_variant_of_a_configured_state_folder_is_not_deleted_when_it_is_the_same_folder(tmp_path, monkeypatch):
-    # On a case-insensitive filesystem `Main` is `main`; stat identity keeps it. Elsewhere `Main` is a real orphan.
-    engine = fixture_engine(tmp_path, monkeypatch)
-    keep = state_dir("main", "tracked-packages.toml")
-    variant = state_repos() / "Main"
-    same_folder = variant.exists()
-    if not same_folder:
-        variant.mkdir()
-
-    assert run(engine, "--no-confirm", "prune") == 0
-    assert keep.is_dir() and variant.exists() is same_folder
 
 
 # --- unreadable folders -----------------------------------------------------------
@@ -646,3 +661,16 @@ def test_prune_ignores_an_empty_or_relative_xdg_variable(tmp_path, monkeypatch, 
     assert code == 0 and "precious" not in json.dumps(payload)
     assert run(engine, "--no-confirm", "prune") == 0
     assert (precious[0] / "tracked-packages.toml").is_file()
+
+
+@requires_permissions
+def test_doctor_reports_an_unreadable_orphan_local_override_folder_without_reading_it(tmp_path, monkeypatch):
+    engine = fixture_engine(tmp_path, monkeypatch)
+    gone = make_dir(config_repos() / "gone")
+    gone.chmod(0o000)
+    try:
+        checks = checks_of(engine, "orphan_local_override_dir", "orphan_folders")
+    finally:
+        gone.chmod(0o700)
+
+    assert set(checks) == {("orphan_local_override_dir", gone)}

@@ -153,8 +153,8 @@ its obsolete Bases wait for a later run.
 - `dotman prune` discards what doctor flags; those Bases were not usable
   anyway. It drops every record doctor counts as corrupt (including record files
   too damaged to name) or proven orphaned, in every configured repo, using the
-  same classification as doctor, together with repo folders no configured repo
-  owns ([CLI](cli.md#prune)). It holds the manager lock from classification
+  same classification as doctor, together with orphan state folders
+  ([CLI](cli.md#prune)). It holds the manager lock from classification
   through deletion and confirms once. Usable Bases are untouched; unversioned
   stores are skipped like doctor does; unsafe or unreadable stores still fail. A
   record that was only transiently unreadable is dropped too. Output gives
