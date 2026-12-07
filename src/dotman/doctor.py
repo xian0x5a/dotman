@@ -8,7 +8,7 @@ from typing import Any
 from dotman.config import default_config_root
 from dotman.editor import resolve_editor_command
 from dotman.models import FullSpecSelector, TrackedPackageEntryIssue
-from dotman.prune import orphan_repo_folders
+from dotman.prune import PruneError, orphan_repo_folders
 from dotman.repository import Repository
 from dotman.tracking import (
     TrackedPackagesFileError,
@@ -392,6 +392,10 @@ _ORPHAN_FOLDER_DETAIL = {
 
 
 def _doctor_orphan_folder_checks(context: TrackedStateContext) -> list[DoctorCheck]:
+    try:
+        folders = orphan_repo_folders(context.config, config_root=default_config_root(), state_root=context.state_root)
+    except PruneError as exc:
+        return [DoctorCheck(key="orphan_folders", status="failed", detail=str(exc))]
     return [
         DoctorCheck(
             key=f"orphan_{folder.kind}_dir",
@@ -400,9 +404,7 @@ def _doctor_orphan_folder_checks(context: TrackedStateContext) -> list[DoctorChe
             path=folder.path,
             hint="Run `dotman prune` to delete it.",
         )
-        for folder in orphan_repo_folders(
-            context.config, config_root=default_config_root(), state_root=context.state_root
-        )
+        for folder in folders
     ]
 
 

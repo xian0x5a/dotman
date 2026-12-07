@@ -33,14 +33,17 @@ so `reset` means "discard something valid on purpose" and `prune` means
 ### Orphan folders
 
 - Scan the entries of `<config root>/repos/` (`$XDG_CONFIG_HOME/dotman`) and
-  `<state root>/repos/` (`$XDG_STATE_HOME/dotman`). A directory or a symlink
-  there is an orphan when no configured repo owns it: no repo with that name
-  for local overrides, no repo with that `state_key` for state. Regular files
-  are not repo folders and are left alone.
-- Ownership compares file identity (device and inode; the resolved path when
-  nothing is there to stat), so a folder a repo owns under another name is kept:
-  both XDG homes as one directory, a case-insensitive filesystem (`Main` vs
-  `main`), or a link to the repo's folder. One folder is listed once.
+  `<state root>/repos/` (`$XDG_STATE_HOME/dotman`). A folder there (a
+  directory, a link to one, or a dangling link) is an orphan when no configured
+  repo owns it: no repo with that name for local overrides, no repo with that
+  `state_key` for state. Regular files and links to them are left alone.
+- Ownership compares the entry itself (`lstat` device and inode), never a link's
+  target: a folder a repo owns under another name is kept (both XDG homes as one
+  directory, a case-insensitive filesystem's `Main` vs `main`), and a link to a
+  repo's folder or to an orphan is its own orphan. One entry is listed once.
+- A `repos/` folder that cannot be listed, or a folder that cannot be deleted,
+  is a `PruneError` (exit 1); deletion stops there. Doctor turns a listing
+  failure into a failed `orphan_folders` check.
 - Orphans are judged against the config in use. A second config sharing the
   state root makes the other config's repos look orphaned; doctor already
   reports their tracked rows the same way. The confirmation lists every folder.
@@ -102,3 +105,7 @@ so `reset` means "discard something valid on purpose" and `prune` means
 ## Progress
 
 - 2026-12-07: plan written.
+- 2026-12-07: implemented. Review round 1: identity by link target merged
+  distinct entries (a link to an orphan hid it) and a link to a regular file
+  counted as a folder; switched to `lstat` entry identity. Unreadable folders
+  raised raw tracebacks; now `PruneError` and a failed doctor check.

@@ -239,7 +239,7 @@ def _doctor_check_category(check: Any) -> str:
         return "repository"
     if check.key.startswith("sync_bases_") or check.key in {
         "state_dir", "tracked_packages_file", "orphan_tracked_packages_file", "orphan_local_override_dir",
-        "orphan_state_dir", "snapshots",
+        "orphan_state_dir", "orphan_folders", "snapshots",
     }:
         return "state"
     return "other"

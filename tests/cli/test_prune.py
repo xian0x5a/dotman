@@ -390,14 +390,64 @@ def test_reset_sync_base_requires_a_unit(tmp_path, monkeypatch):
     assert caught.value.code == 2
 
 
-def test_a_folder_that_is_a_configured_repo_folder_under_another_name_is_not_an_orphan(tmp_path, monkeypatch):
-    # A case-insensitive filesystem gives repo `Main` the folder `main`; a link to
-    # the repo's folder is the same case on any filesystem.
+def test_a_link_is_its_own_entry_whether_it_points_at_a_repo_folder_or_an_orphan(tmp_path, monkeypatch):
+    # Following links would merge entries: a link to an orphan would hide the
+    # orphan, and a link to a repo's folder would pass for that folder.
     engine = fixture_engine(tmp_path, monkeypatch)
     owned = make_dir(config_repos() / "main")
-    alias = config_repos() / "alias"
-    alias.symlink_to(owned, target_is_directory=True)
+    to_owned = config_repos() / "alias"
+    to_owned.symlink_to(owned, target_is_directory=True)
+    orphan = make_dir(state_repos() / "old", "tracked-packages.toml")
+    to_orphan = config_repos() / "old"
+    to_orphan.symlink_to(orphan, target_is_directory=True)
 
     assert run(engine, "--no-confirm", "prune") == 0
 
-    assert alias.is_symlink() and owned.exists()
+    assert owned.is_dir()
+    assert not to_owned.is_symlink() and not to_orphan.is_symlink() and not orphan.exists()
+
+
+def test_a_link_to_a_regular_file_is_not_a_repo_folder(tmp_path, monkeypatch):
+    engine = fixture_engine(tmp_path, monkeypatch)
+    target = tmp_path / "README.md"
+    target.write_text("x")
+    link = config_repos() / "README.md"
+    link.parent.mkdir(parents=True, exist_ok=True)
+    link.symlink_to(target)
+
+    assert orphan_checks(engine) == {}
+    assert run(engine, "--no-confirm", "prune") == 0
+    assert link.is_symlink()
+
+
+requires_permissions = pytest.mark.skipif(os.geteuid() == 0, reason="root ignores directory permissions")
+
+
+@requires_permissions
+def test_prune_reports_a_folder_it_cannot_delete_as_a_runtime_error(tmp_path, monkeypatch, capsys):
+    engine = fixture_engine(tmp_path, monkeypatch)
+    locked = make_dir(config_repos() / "locked")
+    locked.chmod(0o500)
+    try:
+        code = run(engine, "--no-confirm", "prune")
+    finally:
+        locked.chmod(0o700)
+
+    err = capsys.readouterr().err
+    assert code == 1
+    assert "Traceback" not in err and "cannot delete repo folder" in err and str(locked) in err
+
+
+@requires_permissions
+def test_doctor_reports_an_unreadable_repos_dir_as_a_failed_check(tmp_path, monkeypatch, capsys):
+    engine = fixture_engine(tmp_path, monkeypatch)
+    repos = config_repos()
+    repos.mkdir(parents=True, exist_ok=True)
+    repos.chmod(0o100)
+    try:
+        checks = {check.key: check for check in engine.doctor().checks}
+    finally:
+        repos.chmod(0o700)
+
+    assert checks["orphan_folders"].status == "failed"
+    assert "cannot list repo folders" in checks["orphan_folders"].detail
