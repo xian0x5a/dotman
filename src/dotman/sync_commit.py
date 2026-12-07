@@ -215,7 +215,7 @@ def _changes_to_record(
     # git and dotman disagree about where the repo is, and committing the rest
     # would leave that file out unseen.
     if stray := next((name for _, name in named if not name.startswith(tree.prefix)), None):
-        raise CommitFailed(f"git status reported {stray!r} outside {tree.prefix!r}")
+        raise CommitFailed(f"git status reported '{stray}' outside '{tree.prefix}'")
     entries = [(index_status, name.removeprefix(tree.prefix)) for index_status, name in named]
     to_stage = tuple(dict.fromkeys(name for index_status, name in entries if index_status != "D"))
     # A staged deletion is already in the index; it needs recording, not staging.
