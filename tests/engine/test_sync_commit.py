@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import json
 import subprocess
+import sys
 
 import pytest
 
@@ -438,3 +439,103 @@ def test_committable_paths_rejects_a_status_entry_outside_the_dotman_repo(tmp_pa
 
     with pytest.raises(CommitFailed):
         committable_paths(tree, (tmp_path / "f",), runtime)
+
+
+CASEFOLD_PRELUDE = '''
+import json, subprocess, sys
+from pathlib import Path
+from dotman.command_runtime import ProductionCommandRuntime
+from dotman.sync_commit import CommitFailed, commit_sources, committable_paths, probe_work_tree
+
+mount = Path(sys.argv[1])
+try:
+    subprocess.run(["mount", "-t", "tmpfs", "-o", "casefold", "tmpfs", mount], check=True, capture_output=True)
+    (mount / "ci").mkdir()
+    # Casefolding can only be switched on for an empty directory.
+    subprocess.run(["chattr", "+F", mount / "ci"], check=True, capture_output=True)
+except (subprocess.CalledProcessError, OSError):
+    sys.exit(77)
+ci = mount / "ci"
+runtime = ProductionCommandRuntime()
+
+
+def git(repo, *args):
+    return subprocess.run(["git", *args], cwd=repo, check=True, capture_output=True, text=True).stdout
+
+
+def init_repo(root, files):
+    root.mkdir()
+    git(root, "init", "-q")
+    git(root, "config", "user.email", "test@example.com")
+    git(root, "config", "user.name", "test")
+    for name, content in files.items():
+        (root / name).parent.mkdir(parents=True, exist_ok=True)
+        (root / name).write_text(content)
+    git(root, "add", "-A")
+    git(root, "commit", "-qm", "init")
+'''
+
+
+def run_on_casefold_fs(tmp_path, scenario: str) -> dict:
+    """Run `scenario` in a mount namespace with a case-insensitive tmpfs at `ci`; it fills `result`.
+
+    The mount lives only in that namespace, so the whole scenario runs in one process.
+    """
+    mount = tmp_path / "mount"
+    mount.mkdir()
+    code = CASEFOLD_PRELUDE + "result = {}\n" + scenario + "\nprint(json.dumps(result))\n"
+    try:
+        run = subprocess.run(["unshare", "-rm", sys.executable, "-c", code, str(mount)],
+                             capture_output=True, text=True)
+    except FileNotFoundError:
+        pytest.skip("unshare is not installed")
+    if run.returncode == 77:
+        pytest.skip("cannot mount a casefold tmpfs and chattr +F in an unprivileged namespace")
+    assert run.returncode == 0, run.stderr
+    return json.loads(run.stdout)
+
+
+@pytest.mark.parametrize("configured", ["pkg/Settings.json", "Pkg/settings.json"])
+def test_committable_paths_rejects_a_source_spelled_in_another_case_than_on_disk(tmp_path, configured):
+    # git matches names by exact case, so it would report nothing for a change it tracks (#386).
+    result = run_on_casefold_fs(tmp_path, f'''
+root = ci / "repo"
+init_repo(root, {{"pkg/settings.json": "old"}})
+(root / "pkg/settings.json").write_text("new")
+source = root / {configured!r}
+result["opens"] = source.read_text() == "new"
+tree = probe_work_tree(root, runtime)
+try:
+    result["returned"] = [str(p) for p in committable_paths(tree, (source,), runtime)]
+except CommitFailed as exc:
+    result["error"] = str(exc)
+''')
+
+    assert result["opens"]
+    assert "returned" not in result, f"committable_paths returned {result['returned']} instead of raising"
+    assert configured in result["error"]
+    assert "pkg/settings.json" in result["error"]
+
+
+def test_commit_works_through_a_differently_cased_repo_path_with_exactly_spelled_sources(tmp_path):
+    # #383 on a real case-insensitive file system; the case check must not flag sources spelled as on disk.
+    result = run_on_casefold_fs(tmp_path, '''
+init_repo(ci / "Repo", {"pkg/settings.json": "old"})
+configured = ci / "repo"
+(configured / "pkg/settings.json").write_text("new")
+(configured / "pkg/new.json").write_text("new")
+sources = (configured / "pkg/settings.json", configured / "pkg/new.json")
+tree = probe_work_tree(configured, runtime)
+result["committable"] = len(committable_paths(tree, sources, runtime))
+head = git(ci / "Repo", "rev-parse", "HEAD")
+result["commit"] = commit_sources(tree, sources, "msg", runtime)
+result["head_moved"] = git(ci / "Repo", "rev-parse", "HEAD") != head
+result["committed"] = sorted(git(ci / "Repo", "show", "--name-only", "--format=", "HEAD").split())
+result["status"] = git(ci / "Repo", "status", "--porcelain").splitlines()
+''')
+
+    assert result["committable"] == 2
+    assert result["commit"] is not None
+    assert result["head_moved"]
+    assert result["committed"] == ["pkg/new.json", "pkg/settings.json"]
+    assert result["status"] == []
