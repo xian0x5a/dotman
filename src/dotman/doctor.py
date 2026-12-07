@@ -5,8 +5,10 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
+from dotman.config import default_config_root
 from dotman.editor import resolve_editor_command
 from dotman.models import FullSpecSelector, TrackedPackageEntryIssue
+from dotman.prune import orphan_repo_folders
 from dotman.repository import Repository
 from dotman.tracking import (
     TrackedPackagesFileError,
@@ -87,6 +89,7 @@ def doctor_context(context: TrackedStateContext) -> DoctorSummary:
     )
     orphan_issues, orphan_checks = _collect_orphan_package_entry_issues(context)
     checks.extend(orphan_checks)
+    checks.extend(_doctor_orphan_folder_checks(context))
 
     checks.extend(_doctor_snapshot_checks(context))
 
@@ -380,6 +383,27 @@ def _collect_orphan_package_entry_issues(
             )
 
     return orphan_issues, checks
+
+
+_ORPHAN_FOLDER_DETAIL = {
+    "local_override": "orphan local override folder: no configured repo has this name",
+    "state": "orphan state folder: no configured repo has this state_key",
+}
+
+
+def _doctor_orphan_folder_checks(context: TrackedStateContext) -> list[DoctorCheck]:
+    return [
+        DoctorCheck(
+            key=f"orphan_{folder.kind}_dir",
+            status="warn",
+            detail=_ORPHAN_FOLDER_DETAIL[folder.kind],
+            path=folder.path,
+            hint="Run `dotman prune` to delete it.",
+        )
+        for folder in orphan_repo_folders(
+            context.config, config_root=default_config_root(), state_root=context.state_root
+        )
+    ]
 
 
 def _doctor_snapshot_checks(context: TrackedStateContext) -> list[DoctorCheck]:

@@ -35,7 +35,8 @@ def state_repos() -> Path:
 
 def make_dir(path: Path, name: str = "local.toml") -> Path:
     path.mkdir(parents=True, exist_ok=True)
-    (path / name).write_text("")  # empty is valid TOML for local.toml and tracked-packages.toml
+    # The smallest valid file of each kind: doctor fails on a malformed orphan tracked-packages.toml.
+    (path / name).write_text("schema_version = 1\n" if name == "tracked-packages.toml" else "")
     return path
 
 
@@ -196,7 +197,7 @@ def test_prune_drops_legacy_non_canonical_record_and_keeps_usable(tmp_path, monk
 
     out = capsys.readouterr().out
     assert code == 0
-    assert "pruned 0 folders and 1 unusable Sync Bases" in out
+    assert "pruned 0 folders and 1 unusable Sync Base\n" in out
     assert doctor_counts(engine) == (0, 0)
     assert stored_identities(engine) == {USABLE}
     assert engine.info_sync_base(USABLE)["status"] == "usable"

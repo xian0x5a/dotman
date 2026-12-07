@@ -387,6 +387,16 @@ def build_parser() -> argparse.ArgumentParser:
         description="Diagnose manager config and tracked package state",
     )
 
+    prune_parser = subparsers.add_parser(
+        "prune",
+        help="Delete orphan repo folders and unusable Sync Bases",
+        description=(
+            "Delete what doctor reports as unowned or unusable: local override and state folders "
+            "no configured repo owns, and corrupt or orphaned Sync Bases"
+        ),
+    )
+    add_dry_run_argument(prune_parser)
+
     restore_parser = subparsers.add_parser(
         "restore",
         help="Restore managed live paths from a recorded snapshot",
@@ -447,14 +457,9 @@ def build_parser() -> argparse.ArgumentParser:
         title="reset commands",
         metavar="<reset-command>",
     )
-    reset_base_parser = reset_subparsers.add_parser("sync-base", help="Immediately reset one exact Sync Base, or every unusable one")
-    reset_base_target = reset_base_parser.add_mutually_exclusive_group(required=True)
-    reset_base_target.add_argument(
-        "sync_unit", metavar="<sync-unit>", nargs="?", help="Exact repo-qualified file target or directory child",
-    )
-    reset_base_target.add_argument(
-        "--unusable", dest="unusable_repo", metavar="repo", nargs="?", const="",
-        help="Discard every Sync Base that doctor flags as corrupt or orphaned, in one repo or all",
+    reset_base_parser = reset_subparsers.add_parser("sync-base", help="Immediately reset one exact Sync Base")
+    reset_base_parser.add_argument(
+        "sync_unit", metavar="<sync-unit>", help="Exact repo-qualified file target or directory child",
     )
     info_parser = subparsers.add_parser(
         "info",
