@@ -1478,14 +1478,14 @@ class ProposalSession:
                 continue
             repo = option.repo
             sources = self.commit_sources(repo)
+            if not sources:
+                # The selection writes nothing here, so there is no commit to run;
+                # `no-changes` is kept for written sources git records none of.
+                continue
             if not run_completed:
                 # A partial run leaves its writes for the user to inspect before committing.
                 commits.append(RepositoryCommit(repo, "skipped"))
                 steps.append(_commit_step_outcome(repo, "unattempted", skip_reason="earlier-failure"))
-                continue
-            if not sources:
-                commits.append(RepositoryCommit(repo, "no-changes"))
-                steps.append(_commit_step_outcome(repo, "skipped", skip_reason="no-changes"))
                 continue
             commit, step = self._commit_repository(repo, sources)
             commits.append(commit)

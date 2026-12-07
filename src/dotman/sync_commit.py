@@ -22,9 +22,15 @@ class CommitFailed(RuntimeError):
 
 @dataclass(frozen=True)
 class GitWorkTree:
+    # The dotman repo path as configured, not git's top level: source paths keep
+    # this spelling, while git spells the top level canonically, so a different
+    # case on a case-insensitive file system or a symlinked ancestor would
+    # make the two never match.
     root: Path
     # None on a detached HEAD.
     branch: str | None
+    # `root` relative to the top level, as git spells it: "" or "sub/".
+    prefix: str
 
 
 @dataclass(frozen=True)
@@ -87,7 +93,8 @@ def render_commit_message(
 def probe_work_tree(path: Path, runtime: CommandRuntime) -> GitWorkTree | None:
     """The git work tree containing `path`, or None when git cannot commit there."""
     try:
-        top = runtime.run(_git_request(path, "rev-parse", "--show-toplevel"))
+        # The top level proves `path` is in a work tree: `--show-prefix` alone succeeds in a bare repo.
+        top = runtime.run(_git_request(path, "rev-parse", "--show-toplevel", "--show-prefix"))
         raise_for_command_interruption(top)
         if top.exit_code != 0:
             return None
@@ -99,8 +106,9 @@ def probe_work_tree(path: Path, runtime: CommandRuntime) -> GitWorkTree | None:
         # No git executable: there is nothing to offer.
         return None
     raise_for_command_interruption(branch)
-    root = Path(top.stdout_text.strip())
-    return GitWorkTree(root, branch.stdout_text.strip() or None if branch.exit_code == 0 else None)
+    # Unstripped: the prefix line is empty at the top level, and a directory name may end in a space.
+    prefix = top.stdout_text.split("\n")[1]
+    return GitWorkTree(path, branch.stdout_text.strip() or None if branch.exit_code == 0 else None, prefix)
 
 
 def committable_paths(tree: GitWorkTree, paths: Sequence[Path], runtime: CommandRuntime) -> tuple[Path, ...]:
@@ -111,8 +119,9 @@ def committable_paths(tree: GitWorkTree, paths: Sequence[Path], runtime: Command
     deleted sources git never tracked, so the message can describe exactly these.
     """
     _staged, changed = _changes_to_record(tree, paths, runtime)
+    changed_paths = [tree.root / name for name in changed]
     # A directory source covers the changed files below it.
-    covered = set(changed).union(*(name.parents for name in changed))
+    covered = set(changed_paths).union(*(path.parents for path in changed_paths))
     return tuple(path for path in dict.fromkeys(paths) if path in covered)
 
 
@@ -121,7 +130,6 @@ def commit_sources(tree: GitWorkTree, paths: Sequence[Path], message: str, runti
 
     Returns the short commit hash, or None when the paths match HEAD.
     """
-    root = tree.root
     to_stage, recorded = _changes_to_record(tree, paths, runtime)
     # Each git call needs names: an empty pathspec means the whole work tree.
     if not recorded:
@@ -130,19 +138,19 @@ def commit_sources(tree: GitWorkTree, paths: Sequence[Path], message: str, runti
         # `git add` refuses any path under an ignored directory, even a file git
         # tracks there; --force lets it through. The names come from git status,
         # which leaves out ignored untracked files, so nothing ignored is added.
-        _git(runtime, root, "add", "-A", "--force", "--", *map(str, to_stage))
-    pathspec = tuple(map(str, recorded))
-    if runtime.run(_git_request(root, "diff", "--cached", "--quiet", "--", *pathspec)).exit_code == 0:
+        _git(runtime, tree.root, "add", "-A", "--force", "--", *to_stage)
+    if runtime.run(_git_request(tree.root, "diff", "--cached", "--quiet", "--", *recorded)).exit_code == 0:
         return None
     # Pathspec commit (`--only`) leaves other staged changes in the index.
-    _git(runtime, root, "commit", "--quiet", "--file=-", "--", *pathspec, message=message)
-    return _git(runtime, root, "rev-parse", "--short", "HEAD").strip()
+    _git(runtime, tree.root, "commit", "--quiet", "--file=-", "--", *recorded, message=message)
+    return _git(runtime, tree.root, "rev-parse", "--short", "HEAD").strip()
 
 
 def _changes_to_record(
     tree: GitWorkTree, paths: Sequence[Path], runtime: CommandRuntime,
-) -> tuple[tuple[Path, ...], tuple[Path, ...]]:
-    """The changed files under `paths` that need staging, and all the files a commit records.
+) -> tuple[tuple[str, ...], tuple[str, ...]]:
+    """The changed files under `paths` that need staging, and all the files a commit records,
+    named relative to `tree.root`.
 
     git status leaves out ignored untracked files. A staged deletion whose file
     is still on disk, with no untracked entry beside it, is one too: the user ran
@@ -153,15 +161,21 @@ def _changes_to_record(
     as one directory entry (trailing slash) where `git add` fails or records a
     gitlink, so it is left out like an ignored source.
     """
-    root = tree.root
-    status = _git(runtime, root, "status", "--porcelain", "-z", "--no-renames", "--untracked-files=all",
-                  "--", *map(str, paths))
-    # Each -z entry is "XY <path>", relative to the work tree root.
-    entries = [(entry[0], root / entry[3:]) for entry in status.split("\0") if entry and not entry.endswith("/")]
-    to_stage = tuple(dict.fromkeys(path for index_status, path in entries if index_status != "D"))
+    # Pathspecs relative to `tree.root` reach git without dotman's spelling of the directories above it.
+    status = _git(runtime, tree.root, "status", "--porcelain", "-z", "--no-renames", "--untracked-files=all",
+                  "--", *(str(path.relative_to(tree.root)) for path in paths))
+    # Each -z entry is "XY <path>", relative to the top level.
+    named = [(entry[0], entry[3:]) for entry in status.split("\0") if entry and not entry.endswith("/")]
+    # The pathspecs confine git status to `tree.root`; an entry elsewhere means
+    # git and dotman disagree about where the repo is, and committing the rest
+    # would leave that file out unseen.
+    if stray := next((name for _, name in named if not name.startswith(tree.prefix)), None):
+        raise CommitFailed(f"git status reported {stray!r} outside {tree.prefix!r}")
+    entries = [(index_status, name.removeprefix(tree.prefix)) for index_status, name in named]
+    to_stage = tuple(dict.fromkeys(name for index_status, name in entries if index_status != "D"))
     # A staged deletion is already in the index; it needs recording, not staging.
-    staged_deletions = tuple(path for index_status, path in entries
-                             if index_status == "D" and not os.path.lexists(path))
+    staged_deletions = tuple(name for index_status, name in entries
+                             if index_status == "D" and not os.path.lexists(tree.root / name))
     return to_stage, to_stage + staged_deletions
 
 

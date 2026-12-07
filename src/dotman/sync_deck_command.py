@@ -382,7 +382,10 @@ class SyncDeckCommandRunner:
         # A pre-approved commit that did not happen must be named; the timeline
         # already showed a failed commit's error.
         for work in payload["commit_work"]:
-            if work["result"] == "skipped" or work["result"] in ("failed", "interrupted") and work["error"] not in timeline_errors:
+            if work["result"] == "no-changes":
+                # The run wrote sources, yet git records none of them, e.g. ignored ones.
+                print(f"  [{term('skipped')}] {work['repo']} commit (no git changes)")
+            elif work["result"] == "skipped" or work["result"] in ("failed", "interrupted") and work["error"] not in timeline_errors:
                 reason = "earlier work failed" if work["result"] == "skipped" else work["error"]
                 print(f"  [{term(work['result'])}] {work['repo']} commit ({terminal_safe_line(reason)})")
         # Execution diagnostics copy their failed step's error; print each failure once.
