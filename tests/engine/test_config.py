@@ -5,7 +5,7 @@ from pathlib import Path
 
 import pytest
 
-from dotman.config import default_snapshot_root, expand_path
+from dotman.config import default_config_root, default_snapshot_root, default_state_root, expand_path
 from dotman.engine import DotmanEngine
 from tests.helpers import (
     EXAMPLE_REPO,
@@ -594,3 +594,15 @@ def test_package_binding_mode_inherits_through_extends(
     assert repo.resolve_package("child").binding_mode == expected_binding_mode
     catalog_modes = {entry.selector: entry.binding_mode for entry in engine.list_trackables() if entry.kind == "package"}
     assert catalog_modes == {"base": "multi_instance", "plain": "singleton", "child": expected_binding_mode}
+
+
+@pytest.mark.parametrize("value", ["", "rel"])
+def test_xdg_roots_ignore_an_empty_or_relative_variable(monkeypatch, value):
+    # The XDG spec says to use the default for these, not the current directory.
+    for name in ("XDG_CONFIG_HOME", "XDG_STATE_HOME", "XDG_DATA_HOME"):
+        monkeypatch.setenv(name, value)
+    home = Path.home()
+
+    assert default_config_root() == home / ".config" / "dotman"
+    assert default_state_root() == home / ".local" / "state" / "dotman"
+    assert default_snapshot_root() == home / ".local" / "share" / "dotman" / "snapshots"

@@ -614,3 +614,47 @@ def test_dotdot_through_an_unsearchable_folder_fails_prune_instead_of_skipping_i
     assert "orphan_folders" in checks and checks["orphan_folders"].status == "failed"
     assert code == 1
     assert "Traceback" not in err and "cannot list repo folders" in err
+
+
+# --- entries dotman could never have created ---------------------------------
+
+
+def test_prune_ignores_hidden_entries_and_names_that_are_not_repo_names(tmp_path, monkeypatch):
+    engine = fixture_engine(tmp_path, monkeypatch)
+    # `.git` of a git backup rooted at repos/, Syncthing's markers, and `main.bak` (repo names cannot contain `.`)
+    foreign = [
+        make_dir(config_repos() / ".git" / "objects"),
+        make_dir(config_repos() / "main.bak"),
+        make_dir(state_repos() / ".stversions", "tracked-packages.toml"),
+        make_dir(state_repos() / ".stfolder", "tracked-packages.toml"),
+    ]
+
+    assert orphan_checks(engine) == {}
+    assert run(engine, "--no-confirm", "prune") == 0
+    assert all(path.is_dir() for path in foreign)
+
+
+def test_prune_still_deletes_a_state_folder_whose_name_contains_a_dot(tmp_path, monkeypatch):
+    engine = fixture_engine(tmp_path, monkeypatch)
+    old = make_dir(state_repos() / "old.key", "tracked-packages.toml")
+
+    assert [check.path for check in orphan_checks(engine).values()] == [old]
+    assert run(engine, "--no-confirm", "prune") == 0
+    assert not old.exists()
+
+
+@pytest.mark.parametrize("value", ["", "rel"])
+def test_prune_ignores_an_empty_or_relative_xdg_variable(tmp_path, monkeypatch, capsys, value):
+    engine = fixture_engine(tmp_path, monkeypatch)
+    cwd = tmp_path / "cwd"
+    base = cwd / value if value else cwd
+    precious = [make_dir(base / "dotman" / "repos" / "precious", "tracked-packages.toml")]
+    (precious[0] / "keep.txt").write_text("x")
+    monkeypatch.chdir(cwd)
+    monkeypatch.setenv("XDG_STATE_HOME", value)
+    monkeypatch.setenv("XDG_CONFIG_HOME", value)
+
+    code, payload = run_json(engine, capsys, "prune", "--dry-run")
+    assert code == 0 and "precious" not in json.dumps(payload)
+    assert run(engine, "--no-confirm", "prune") == 0
+    assert (precious[0] / "keep.txt").is_file()
