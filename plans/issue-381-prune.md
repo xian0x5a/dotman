@@ -1,5 +1,5 @@
 ---
-status: in-progress
+status: done
 ---
 
 # Doctor reports orphan repo folders; `dotman prune` deletes them (#381)
@@ -149,8 +149,8 @@ from a renamed one, where the right move is `mv`, not delete.
 9. [x] `prune.py` state-only positive rule; doctor local override report;
    remove the path walk and `declared_path`; `cli_emit` listing and JSON.
 10. [x] Docs and skill.
-11. [ ] Scoped tests, full suite, independent review.
-12. [ ] Update PR #385.
+11. [x] Scoped tests, full suite, independent review.
+12. [x] Update PR #385.
 
 ## Progress
 
