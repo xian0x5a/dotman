@@ -149,6 +149,19 @@ def test_failed_run_skips_commit(tmp_path, monkeypatch):
     assert git(repo, "rev-parse", "HEAD") == head
 
 
+def test_hook_printing_non_utf8_bytes_still_succeeds_and_commit_runs(tmp_path, monkeypatch):
+    hook = r"printf 'caf\351\n'; printf 'caf\351\n' >&2"  # TOML literal string below; the shell expands \351
+    engine = make_engine(tmp_path, monkeypatch, [
+        ("first", "both", b"repo", b"live", f'[targets.first.hooks]\npost_pull = \'\'\'{hook}\'\'\''),
+    ])
+    with engine.open_pull_session(engine.resolve_sync_scope(), commit=True) as session:
+        result = session.execute().result
+    [hook_step] = [step for step in result.steps if step.action == "post_pull"]
+    assert (hook_step.status, hook_step.exit_code, hook_step.error) == ("ok", 0, None)
+    assert result.status == "completed"
+    assert [(commit.repo, commit.status) for commit in result.commits] == [("main", "committed")]
+
+
 def test_preview_never_commits(tmp_path, monkeypatch):
     engine = make_engine(tmp_path, monkeypatch, TWO_DRIFTED)
     head = git(tmp_path / "repo", "rev-parse", "HEAD")
