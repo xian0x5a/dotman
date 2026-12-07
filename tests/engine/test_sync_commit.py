@@ -691,3 +691,21 @@ def test_pull_commits_onto_a_non_utf8_branch(tmp_path, monkeypatch):
         result = session.execute().result
     assert result.status == "completed", result
     assert git_bytes(repo, "rev-parse", "--short", b"refs/heads/" + branch).strip().decode() == result.commits[0].commit
+
+
+def test_pull_reports_a_failed_commit_whose_git_error_is_not_utf8(tmp_path, monkeypatch):
+    make_engine(tmp_path, monkeypatch, [("file", "both", b"repo", b"live", "")])
+    repo = tmp_path / "repo"
+    hook = repo / ".git/hooks/pre-commit"
+    hook.write_text("#!/bin/sh\nprintf 'caf\\351\\n' >&2\nexit 1\n")
+    hook.chmod(0o755)
+    head = git(repo, "rev-parse", "HEAD")
+    engine = DotmanEngine.from_config_path(tmp_path / "config.toml")
+    with engine.open_pull_session(engine.resolve_sync_scope(), commit=True) as session:
+        result = session.execute().result
+    assert result.status == "failed", result
+    [commit] = result.commits
+    assert commit.status == "failed"
+    assert commit.error.startswith("git commit failed")
+    assert os.fsdecode(b"caf\xe9") in commit.error
+    assert git(repo, "rev-parse", "HEAD") == head
