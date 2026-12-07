@@ -1,0 +1,389 @@
+"""`dotman prune` deletes what `dotman doctor` reports as unowned or unusable (#381).
+
+Orphan folders: entries of `<config root>/repos/` and `<state root>/repos/` that no configured repo owns.
+Unusable Sync Bases: the corrupt and orphaned records `doctor` counts.
+JSON: {"operation": "prune", "mode": "dry-run" | "execute",
+       "folders": [{"kind": "local_override" | "state", "path": str}],
+       "sync_bases": [{"repo": str, "corrupt": int, "orphaned": int}]}
+"""
+
+import json
+import os
+from pathlib import Path
+
+import pytest
+
+from dotman.cli import main
+from dotman.interaction import ScriptedInteraction
+from dotman.operation_lock import OperationBusy, OperationLock
+from dotman.sync_base_store import FilePresent, Missing, SyncBaseRecord, SyncBaseStore
+from tests.cli.test_sync_base_inspection import fixture_engine, store_record
+from tests.helpers import write_named_manager_config_with_state_keys
+
+USABLE = "main:app.unit"
+LEGACY_NON_CANONICAL = "main:app.unit\nlegacy"  # control character: _identity() rejects it
+ORPHAN_UNTRACKED_TARGET = "main:app.gone"
+
+
+def config_repos() -> Path:
+    return Path(os.environ["XDG_CONFIG_HOME"]) / "dotman" / "repos"
+
+
+def state_repos() -> Path:
+    return Path(os.environ["XDG_STATE_HOME"]) / "dotman" / "repos"
+
+
+def make_dir(path: Path, name: str = "local.toml") -> Path:
+    path.mkdir(parents=True, exist_ok=True)
+    (path / name).write_text("")  # empty is valid TOML for local.toml and tracked-packages.toml
+    return path
+
+
+def stored_identities(engine, repo="main"):
+    with SyncBaseStore.open(engine._tracked_state_context.state_root, repo, read_only=True) as store:
+        return {identity.decode() for identity in store.identities()}
+
+
+def doctor_counts(engine):
+    checks = {check.key: check.count for check in engine.doctor().checks if check.key.startswith("sync_bases_")}
+    return checks["sync_bases_corrupt"], checks["sync_bases_orphaned"]
+
+
+def with_second_repo(engine, tmp_path):
+    """Add a second, empty repo `extra` so every record stored under it is orphaned."""
+    from dotman.command_runtime import ArgvCommand, CommandRequest
+    from dotman.engine import DotmanEngine
+    from tests.helpers import current_command_runtime, write_named_manager_config
+
+    extra = tmp_path / "extra"
+    (extra / "profiles").mkdir(parents=True)
+    (extra / "profiles" / "default.toml").write_text("")
+    (extra / "packages").mkdir()
+    (extra / "packages" / ".gitkeep").write_text("")
+    runtime = current_command_runtime()
+    for args in [("init", "-q"), ("add", "."), ("-c", "user.name=Test", "-c", "user.email=t@example.test", "commit", "-qm", "x")]:
+        assert runtime.run(CommandRequest(ArgvCommand(("git", *args)), cwd=extra)).exit_code == 0
+    config_path = write_named_manager_config(tmp_path, {"main": tmp_path / "repo", "extra": extra})
+    return DotmanEngine.from_config_path(config_path)
+
+
+def run(engine, *args, interaction=None, json_output=False):
+    argv = ["--config", str(engine.config.config_path), *(["--json"] if json_output else []), *args]
+    return main(argv, interaction=interaction) if interaction else main(argv)
+
+
+def run_json(engine, capsys, *args):
+    code = run(engine, *args, json_output=True)
+    out = capsys.readouterr().out
+    return code, json.loads(out)
+
+
+def orphan_checks(engine):
+    return {(c.key, c.path): c for c in engine.doctor().checks if c.key in ("orphan_local_override_dir", "orphan_state_dir")}
+
+
+# --- doctor -----------------------------------------------------------------
+
+
+def test_doctor_warns_per_orphan_folder_with_path_and_prune_hint(tmp_path, monkeypatch, capsys):
+    engine = fixture_engine(tmp_path, monkeypatch)
+    local = make_dir(config_repos() / "gone")
+    state = make_dir(state_repos() / "oldkey", "tracked-packages.toml")
+    sync_only = state_repos() / "bases-only"
+    sync_only.mkdir(parents=True)
+    (sync_only / "sync-base-file").write_text("x")  # no tracked-packages.toml
+
+    checks = orphan_checks(engine)
+
+    assert set(checks) == {
+        ("orphan_local_override_dir", local),
+        ("orphan_state_dir", state),
+        ("orphan_state_dir", sync_only),
+    }
+    for check in checks.values():
+        assert check.status == "warn"
+        assert "dotman prune" in check.hint
+
+    code = run(engine, "doctor")
+    out = capsys.readouterr().out
+    assert code == 0  # warnings alone keep doctor healthy
+    assert str(local) in out and str(state) in out and str(sync_only) in out
+
+
+def test_doctor_ignores_configured_folders_and_regular_files(tmp_path, monkeypatch):
+    engine = fixture_engine(tmp_path, monkeypatch)
+    make_dir(config_repos() / "main")
+    make_dir(state_repos() / "main")
+    (config_repos() / "stray-file").write_text("x")
+    (state_repos() / "stray-file").write_text("x")
+
+    assert orphan_checks(engine) == {}
+
+
+def test_doctor_matches_state_folders_by_state_key_not_repo_name(tmp_path, monkeypatch):
+    engine = fixture_engine(tmp_path, monkeypatch)
+    write_named_manager_config_with_state_keys(tmp_path, {"main": tmp_path / "repo"}, state_keys={"main": "m"})
+    make_dir(state_repos() / "m")
+    stale = make_dir(state_repos() / "main")  # the old key, now unowned
+
+    assert set(orphan_checks(engine.from_config_path(engine.config.config_path))) == {("orphan_state_dir", stale)}
+
+
+def test_shared_xdg_home_does_not_mistake_a_repos_other_folder_for_an_orphan(tmp_path, monkeypatch, capsys):
+    engine = fixture_engine(tmp_path, monkeypatch)
+    write_named_manager_config_with_state_keys(tmp_path, {"main": tmp_path / "repo"}, state_keys={"main": "m"})
+    shared = tmp_path / "shared"
+    monkeypatch.setenv("XDG_CONFIG_HOME", str(shared))
+    monkeypatch.setenv("XDG_STATE_HOME", str(shared))
+    make_dir(shared / "dotman" / "repos" / "main")  # local override of `main`
+    make_dir(shared / "dotman" / "repos" / "m")  # state of `main`
+    engine = engine.from_config_path(engine.config.config_path)
+
+    assert orphan_checks(engine) == {}
+    code = run(engine, "--no-confirm", "prune")
+    assert code == 0
+    assert "nothing to prune" in capsys.readouterr().out
+    assert (shared / "dotman" / "repos" / "main").is_dir() and (shared / "dotman" / "repos" / "m").is_dir()
+
+
+def test_unusable_sync_base_hint_points_at_prune(tmp_path, monkeypatch):
+    engine = fixture_engine(tmp_path, monkeypatch)
+    store_record(engine, identity=LEGACY_NON_CANONICAL)
+    check = next(c for c in engine.doctor().checks if c.key == "sync_bases_corrupt")
+    assert "dotman prune" in check.hint and "reset sync-base" not in check.hint
+
+
+# --- prune: what gets deleted -------------------------------------------------
+
+
+def test_prune_deletes_orphan_folders_and_keeps_configured_ones(tmp_path, monkeypatch, capsys):
+    engine = fixture_engine(tmp_path, monkeypatch)
+    keep_local = make_dir(config_repos() / "main")
+    keep_state = make_dir(state_repos() / "main")
+    stray = config_repos() / "stray-file"
+    stray.write_text("x")
+    orphan_local = make_dir(config_repos() / "gone")
+    orphan_state = make_dir(state_repos() / "oldkey")
+
+    code = run(engine, "--no-confirm", "prune")
+
+    assert code == 0
+    assert not orphan_local.exists() and not orphan_state.exists()
+    assert keep_local.is_dir() and keep_state.is_dir() and stray.is_file()
+    assert "pruned 2 folders and 0 unusable Sync Bases" in capsys.readouterr().out
+
+
+def test_prune_unlinks_a_symlinked_orphan_and_keeps_its_target(tmp_path, monkeypatch):
+    engine = fixture_engine(tmp_path, monkeypatch)
+    target = make_dir(tmp_path / "elsewhere")
+    config_repos().mkdir(parents=True, exist_ok=True)
+    link = config_repos() / "gone"
+    link.symlink_to(target, target_is_directory=True)
+
+    assert run(engine, "--no-confirm", "prune") == 0
+
+    assert not link.is_symlink() and not link.exists()
+    assert (target / "local.toml").is_file()
+
+
+def test_prune_drops_legacy_non_canonical_record_and_keeps_usable(tmp_path, monkeypatch, capsys):
+    engine = fixture_engine(tmp_path, monkeypatch)
+    store_record(engine, identity=USABLE)
+    store_record(engine, identity=LEGACY_NON_CANONICAL)
+    assert doctor_counts(engine) == (1, 0)
+
+    code = run(engine, "--no-confirm", "prune")
+
+    out = capsys.readouterr().out
+    assert code == 0
+    assert "pruned 0 folders and 1 unusable Sync Bases" in out
+    assert doctor_counts(engine) == (0, 0)
+    assert stored_identities(engine) == {USABLE}
+    assert engine.info_sync_base(USABLE)["status"] == "usable"
+
+
+def test_prune_drops_orphaned_untracked_target_and_vanished_directory_child(tmp_path, monkeypatch):
+    from tests.engine.test_sync_directory_observation import directory_engine
+
+    engine = directory_engine(tmp_path, monkeypatch)
+    store_record(engine, identity=ORPHAN_UNTRACKED_TARGET)
+    store_record(engine, identity="main:app.tree/gone", payload=Missing())
+    assert doctor_counts(engine) == (0, 2)
+
+    assert run(engine, "--no-confirm", "prune") == 0
+
+    assert doctor_counts(engine) == (0, 0)
+    assert stored_identities(engine) == set()
+
+
+def test_prune_drops_record_files_that_fail_validation(tmp_path, monkeypatch):
+    engine = fixture_engine(tmp_path, monkeypatch)
+    store_record(engine, identity=USABLE)
+    store_record(engine, identity=ORPHAN_UNTRACKED_TARGET).write_bytes(b"not a record")
+    assert doctor_counts(engine) == (1, 0)
+
+    assert run(engine, "--no-confirm", "prune") == 0
+
+    assert doctor_counts(engine) == (0, 0)
+    assert stored_identities(engine) == {USABLE}
+
+
+def test_prune_covers_every_repo(tmp_path, monkeypatch):
+    engine = with_second_repo(fixture_engine(tmp_path, monkeypatch), tmp_path)
+    state_root = engine._tracked_state_context.state_root
+    for repo in ("main", "extra"):
+        with SyncBaseStore.open(state_root, repo) as store:
+            store.replace(SyncBaseRecord(f"{repo}:app.gone".encode(), FilePresent(b"orphan")))
+
+    assert run(engine, "--no-confirm", "prune") == 0
+
+    assert stored_identities(engine, "main") == set() and stored_identities(engine, "extra") == set()
+
+
+def test_prune_leaves_a_store_of_only_usable_bases_untouched(tmp_path, monkeypatch, capsys):
+    engine = fixture_engine(tmp_path, monkeypatch)
+    database = store_record(engine, identity=USABLE)
+    before = database.read_bytes()
+
+    code = run(engine, "--no-confirm", "prune")
+
+    assert code == 0
+    assert "nothing to prune" in capsys.readouterr().out
+    assert database.read_bytes() == before
+
+
+# --- prune: modes -------------------------------------------------------------
+
+
+def seed_everything(engine):
+    store_record(engine, identity=LEGACY_NON_CANONICAL)
+    return make_dir(config_repos() / "gone"), make_dir(state_repos() / "oldkey")
+
+
+def test_dry_run_lists_and_deletes_nothing(tmp_path, monkeypatch, capsys):
+    engine = fixture_engine(tmp_path, monkeypatch)
+    local, state = seed_everything(engine)
+
+    for flag in ("--dry-run", "-d"):
+        code = run(engine, "prune", flag)
+        out = capsys.readouterr().out
+        assert code == 0
+        assert str(local) in out and str(state) in out
+        assert "main: 1 corrupt, 0 orphaned" in out
+        assert local.is_dir() and state.is_dir()
+        assert stored_identities(engine) == {LEGACY_NON_CANONICAL}
+
+
+def test_dry_run_does_not_take_the_lock(tmp_path, monkeypatch):
+    engine = fixture_engine(tmp_path, monkeypatch)
+    seed_everything(engine)
+    with OperationLock.acquire(engine._tracked_state_context.state_root):
+        assert run(engine, "prune", "--dry-run") == 0
+
+
+def test_nothing_to_prune_needs_no_terminal_and_no_confirmation(tmp_path, monkeypatch, capsys):
+    engine = fixture_engine(tmp_path, monkeypatch)
+
+    assert run(engine, "prune") == 0
+    assert capsys.readouterr().out.strip() == "nothing to prune"
+
+
+@pytest.mark.parametrize("json_output", [False, True], ids=["no-terminal", "json"])
+def test_unattended_prune_without_no_confirm_fails_and_deletes_nothing(tmp_path, monkeypatch, json_output):
+    engine = fixture_engine(tmp_path, monkeypatch)
+    local, state = seed_everything(engine)
+
+    code = run(engine, "prune", json_output=json_output)
+
+    assert code == 1
+    assert local.is_dir() and state.is_dir()
+    assert stored_identities(engine) == {LEGACY_NON_CANONICAL}
+
+
+def test_declining_the_confirmation_exits_130_and_deletes_nothing(tmp_path, monkeypatch):
+    engine = fixture_engine(tmp_path, monkeypatch)
+    local, state = seed_everything(engine)
+    interaction = ScriptedInteraction(confirmations=[False])
+
+    code = run(engine, "prune", interaction=interaction)
+
+    assert code == 130
+    assert len(interaction.requests) == 1  # one confirmation for everything
+    assert local.is_dir() and state.is_dir()
+    assert stored_identities(engine) == {LEGACY_NON_CANONICAL}
+
+
+def test_accepting_the_confirmation_deletes(tmp_path, monkeypatch):
+    engine = fixture_engine(tmp_path, monkeypatch)
+    local, state = seed_everything(engine)
+
+    code = run(engine, "prune", interaction=ScriptedInteraction(confirmations=[True]))
+
+    assert code == 0
+    assert not local.exists() and not state.exists()
+    assert stored_identities(engine) == set()
+
+
+def test_prune_takes_the_manager_lock(tmp_path, monkeypatch):
+    engine = fixture_engine(tmp_path, monkeypatch)
+    local, _ = seed_everything(engine)
+    with OperationLock.acquire(engine._tracked_state_context.state_root):
+        # The busy error may surface as an exception or as a nonzero exit; either way nothing is removed.
+        try:
+            code = run(engine, "--no-confirm", "prune")
+        except OperationBusy:
+            code = None
+        assert code != 0
+    assert local.is_dir()
+    assert stored_identities(engine) == {LEGACY_NON_CANONICAL}
+
+
+# --- output -------------------------------------------------------------------
+
+
+@pytest.mark.parametrize("mode_args,mode,deleted", [(("--dry-run",), "dry-run", False), ((), "execute", True)])
+def test_json_shape(tmp_path, monkeypatch, capsys, mode_args, mode, deleted):
+    engine = fixture_engine(tmp_path, monkeypatch)
+    local, state = seed_everything(engine)
+
+    code, payload = run_json(engine, capsys, "--no-confirm", "prune", *mode_args)
+
+    assert code == 0
+    assert payload["operation"] == "prune" and payload["mode"] == mode
+    assert sorted(payload["folders"], key=lambda f: f["kind"]) == [
+        {"kind": "local_override", "path": str(local)},
+        {"kind": "state", "path": str(state)},
+    ]
+    assert payload["sync_bases"] == [{"repo": "main", "corrupt": 1, "orphaned": 0}]
+    assert local.exists() is not deleted
+
+
+def test_human_output_never_prints_sync_base_identities(tmp_path, monkeypatch, capsys):
+    engine = fixture_engine(tmp_path, monkeypatch)
+    store_record(engine, identity=LEGACY_NON_CANONICAL)
+
+    for args in (("prune", "--dry-run"), ("--no-confirm", "prune")):
+        run(engine, *args)
+        out = capsys.readouterr().out
+        assert "legacy" not in out and "app.unit" not in out
+        assert "1 corrupt" in out
+
+
+# --- removed flag ---------------------------------------------------------------
+
+
+def test_reset_sync_base_unusable_flag_is_gone(tmp_path, monkeypatch):
+    engine = fixture_engine(tmp_path, monkeypatch)
+    store_record(engine, identity=LEGACY_NON_CANONICAL)
+    for extra in ((), ("main",)):
+        with pytest.raises(SystemExit) as caught:
+            run(engine, "reset", "sync-base", "--unusable", *extra)
+        assert caught.value.code == 2
+    assert stored_identities(engine) == {LEGACY_NON_CANONICAL}
+
+
+def test_reset_sync_base_requires_a_unit(tmp_path, monkeypatch):
+    engine = fixture_engine(tmp_path, monkeypatch)
+    with pytest.raises(SystemExit) as caught:
+        run(engine, "reset", "sync-base")
+    assert caught.value.code == 2
