@@ -549,3 +549,68 @@ def test_a_link_into_an_unreadable_folder_is_an_orphan_that_prune_unlinks(tmp_pa
     assert code == 0
     assert not link.is_symlink() and not orphan.exists()
     assert (locked / "inner" / "local.toml").is_file()
+
+
+@pytest.mark.parametrize("side", ["config", "state"])
+def test_prune_keeps_what_a_link_inside_a_configured_repos_folder_points_at(tmp_path, monkeypatch, side):
+    engine = fixture_engine(tmp_path, monkeypatch)
+    root, name = (config_repos(), "local.toml") if side == "config" else (state_repos(), "tracked-packages.toml")
+    shared = make_dir(root / "shared", name)
+    make_dir(root / "main", name)
+    (root / "main" / name).unlink()
+    (root / "main" / name).symlink_to(f"../shared/{name}")
+
+    assert orphan_checks(engine) == {}
+    assert run(engine, "--no-confirm", "prune") == 0
+    assert (shared / name).is_file()
+
+
+def moved_checkout_engine(tmp_path, declared: Path):
+    from dotman.engine import DotmanEngine
+    from tests.helpers import write_named_manager_config
+
+    return DotmanEngine.from_config_path(write_named_manager_config(tmp_path, {"main": declared}))
+
+
+def test_prune_keeps_a_checkout_stored_inside_the_repos_folder(tmp_path, monkeypatch):
+    fixture_engine(tmp_path, monkeypatch)
+    checkout = config_repos() / "dotfiles"
+    config_repos().mkdir(parents=True, exist_ok=True)
+    (tmp_path / "repo").rename(checkout)
+    engine = moved_checkout_engine(tmp_path, checkout)
+
+    assert orphan_checks(engine) == {}
+    assert run(engine, "--no-confirm", "prune") == 0
+    assert (checkout / "packages").is_dir() and (checkout / "profiles").is_dir()
+
+
+def test_prune_keeps_a_link_to_the_checkout_that_the_declared_path_runs_through(tmp_path, monkeypatch):
+    fixture_engine(tmp_path, monkeypatch)
+    link = config_repos() / "dotfiles"
+    config_repos().mkdir(parents=True, exist_ok=True)
+    link.symlink_to(tmp_path / "repo", target_is_directory=True)
+    engine = moved_checkout_engine(tmp_path, link)
+
+    assert orphan_checks(engine) == {}
+    assert run(engine, "--no-confirm", "prune") == 0
+    assert link.is_symlink() and (tmp_path / "repo" / "packages").is_dir()
+
+
+@requires_permissions
+def test_dotdot_through_an_unsearchable_folder_fails_prune_instead_of_skipping_it(tmp_path, monkeypatch, capsys):
+    engine = fixture_engine(tmp_path, monkeypatch)
+    locked = config_repos() / "locked"
+    locked.mkdir(parents=True)
+    (config_repos() / "old").mkdir()
+    (config_repos() / "main").symlink_to("locked/../old", target_is_directory=True)
+    locked.chmod(0o000)
+    try:
+        checks = {check.key: check for check in engine.doctor().checks}
+        code = run(engine, "prune", "--dry-run")
+    finally:
+        locked.chmod(0o700)
+
+    err = capsys.readouterr().err
+    assert "orphan_folders" in checks and checks["orphan_folders"].status == "failed"
+    assert code == 1
+    assert "Traceback" not in err and "cannot list repo folders" in err
