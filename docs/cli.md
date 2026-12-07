@@ -239,8 +239,9 @@ otherwise **Use repository** is the visible fallback and Merge is unavailable.
   further materialization.
   Below the summary, a scrollable **Commit to git** list offers **Commit Work**
   for each dotman repo the selection writes that has drift and sits in a git work
-  tree: each entry shows `[x] main@main`, the repo and its branch, over its dimmed
-  commit subject (`chore(dotman): pull app (2 targets)`); long lines wrap under
+  tree: each entry shows `[x] main@main`, the repo and its branch (a byte that is
+  not UTF-8 shows as `\xNN`), over its dimmed commit subject
+  (`chore(dotman): pull app (2 targets)`); long lines wrap under
   the repo rather than being cut, since the list has no detail panel. `x`, `Space` or a click toggles one repo; `g`
   turns every repo on unless all are on, then turns them all off. Choices start on,
   survive leaving confirmation, and are never

@@ -450,7 +450,9 @@ repository sources only through deliberate Editor changes.
   `[skipped] <repo> commit (no git changes)`.
 - dotman runs git from the configured repo path and names sources relative to
   it, so a repo path that spells a directory differently than git does (another
-  case on a case-insensitive file system, or a symlink) still commits.
+  case on a case-insensitive file system, or a symlink) still commits. Names
+  that are not UTF-8, in the repo path or in what git reports, go back to git
+  byte for byte.
   Below the repo path, names must match: git compares them by exact case, and a
   case-sensitive checkout of the repo would not find a misspelled source. On a
   case-insensitive file system, a source whose configured name differs from the
