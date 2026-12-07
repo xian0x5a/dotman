@@ -1,5 +1,5 @@
 ---
-status: done
+status: in-progress
 ---
 
 # Doctor reports orphan repo folders; `dotman prune` deletes them (#381)
@@ -7,14 +7,16 @@ status: done
 ## Goal
 
 `doctor` warns about local override and state folders that no configured repo
-owns, and one command deletes everything doctor reports as unowned or
-unusable:
+uses. One command deletes the orphan state folders, which dotman created, and
+the unusable Sync Bases doctor reports:
 
 ```sh
 dotman [--json] [--no-confirm] prune [-d | --dry-run]
 ```
 
-It replaces `dotman reset sync-base --unusable [repo]`.
+It replaces `dotman reset sync-base --unusable [repo]`. Orphan local override
+folders hold the user's own vars, so doctor reports them and the user moves or
+deletes them.
 
 ## Intention
 
@@ -28,75 +30,100 @@ never edits `config.toml`. `prune` also absorbs the unusable Sync Base reset,
 so `reset` means "discard something valid on purpose" and `prune` means
 "delete what is broken or unowned". PR #382 (closed) holds the register attempt.
 
+Revision (2026-12-07, option S2): the first version also deleted local
+override folders and defined an orphan as anything no configured repo uses.
+Five review rounds kept finding layouts where that deleted user data: links
+and link chains into `repos/`, a checkout stored there, a `local.toml` linked
+into another folder, a git backup's `.git`. The rule is now positive: prune
+deletes only a real directory under the state `repos/` that holds nothing but
+the files dotman writes there and that no configured repo's state folder leads
+to. A local override folder is the user's: dotman cannot tell a removed repo
+from a renamed one, where the right move is `mv`, not delete.
+
 ## Behavior
 
-### Orphan folders
+### Orphan state folders (prune deletes them)
 
-- Scan the entries of `<config root>/repos/` (`$XDG_CONFIG_HOME/dotman`) and
-  `<state root>/repos/` (`$XDG_STATE_HOME/dotman`). A folder there (a
-  directory, a link to one, or a dangling link) whose name dotman could have
-  created there (a valid repo name or `state_key`, not hidden) is an orphan when no configured
-  repo owns it: no repo with that name for local overrides, no repo with that
-  `state_key` for state. Regular files and links to them are left alone.
-- Ownership compares the entry itself (`lstat` device and inode), never a link's
-  target: a folder a repo owns under another name is kept (both XDG homes as one
-  directory, a case-insensitive filesystem's `Main` vs `main`), and a link to a
-  repo's folder or to an orphan is its own orphan. One entry is listed once.
-- Nothing a configured repo uses is an orphan: its checkout (`path` as
-  declared, before links and `..` resolve), its local override and state
-  folders, and the entries those folders hold directly. Each such path is
-  walked one entry at a time, as the kernel resolves it (`..` taken through
-  its folder), and every link and directory it passes through is kept
-  (`main -> current -> actual_main`, `main -> archive/main`,
-  `main -> wrapper/sub/../../actual_main`). A path that leads nowhere
-  (missing entry, a file midway, more than 40 links) keeps what it passed;
-  any other error is a `PruneError`. An unowned link into an unreadable
-  folder is still an orphan link.
-- A `repos/` folder that cannot be listed, or a folder that cannot be deleted,
-  is a `PruneError` (exit 1); deletion stops there. Doctor turns a listing
-  failure into a failed `orphan_folders` check, where earlier doctor checks
-  do not crash on the same folder first (#384).
+- Candidates are the entries of `<state root>/repos/`
+  (`$XDG_STATE_HOME/dotman`) that are real directories by `lstat`. A link is
+  never a candidate: dotman never creates one.
+- A candidate is dotman's when every entry it holds has a name dotman writes
+  there: `tracked-packages.toml`, `sync-bases.layout`, `sync-bases.lock`,
+  `bases`. An empty directory counts. Anything else inside (a `.git`, a
+  checkout, a user's file, an interrupted atomic write's temp file) and the
+  folder is not prune's.
+- It is an orphan when no configured repo's state folder leads to it: `stat`
+  of each configured `<state root>/repos/<state_key>` (following links, as
+  dotman opens it) names the directory that repo uses, and a candidate with the
+  same device and inode is kept. That covers a case-insensitive filesystem
+  (`Main` vs `main`) and a state folder the user replaced with a link, through
+  any chain (`main -> current -> actual_main` keeps `actual_main`). A
+  configured path that leads nowhere (ENOENT, ENOTDIR, ELOOP) claims nothing;
+  any other error is a `PruneError`.
+- Listing `repos/` or a candidate, or deleting a folder, fails as a
+  `PruneError` (exit 1); deletion stops there. Doctor turns a listing failure
+  into a failed `orphan_folders` check, where earlier doctor checks do not
+  crash on the same folder first (#384).
 - Orphans are judged against the config in use. A second config sharing the
   state root makes the other config's repos look orphaned; doctor already
   reports their tracked rows the same way. The confirmation lists every folder.
 
+### Orphan local override folders (doctor only)
+
+- Doctor warns about each real directory in `<config root>/repos/`
+  (`$XDG_CONFIG_HOME/dotman`) whose name is a valid repo name and that no
+  configured repo's local override folder leads to (the same `stat`
+  comparison). Links and other names (`.git`, `main.bak`) are not reported.
+- Prune never deletes them.
+
 ### doctor
 
-- One `warn` check per orphan folder: key `orphan_local_override_dir` or
-  `orphan_state_dir`, with its path and hint ``Run `dotman prune` to delete it.``
-  Category "state" in human output. Warnings alone keep doctor's exit code 0.
-- The unusable Sync Base hint becomes ``Run `dotman prune` to discard them.``
+- One `warn` check per orphan folder, category "state" in human output;
+  warnings alone keep doctor's exit code 0:
+  - `orphan_state_dir`: detail `orphan state folder: no configured repo has
+    this state_key`, hint ``Run `dotman prune` to delete it.``
+  - `orphan_local_override_dir`: detail `orphan local override folder: no
+    configured repo has this name`, hint ``If you renamed the repo, move it to
+    the new name; otherwise delete it.``
+- The unusable Sync Base hint is ``Run `dotman prune` to discard them.``
 
 ### prune
 
-- Collects the orphan folders and, per configured repo, the corrupt and
+- Collects the orphan state folders and, per configured repo, the corrupt and
   orphaned Sync Bases with the classification doctor uses
-  (`_classify_unusable`). Unversioned stores are skipped, as now.
+  (`_classify_unusable`). Unversioned stores are skipped.
 - Nothing to delete: prints `nothing to prune`, exits 0, asks nothing.
 - `--dry-run`: lists what it would delete and exits 0. No lock, no deletion.
 - Otherwise it holds the manager `OperationLock` from collection through
   deletion (as Push and Pull hold it through review), lists everything, and:
   - interactive: confirms once; declining deletes nothing and exits 130;
-  - `--no-confirm`: deletes without asking;
+  - `--no-confirm`: deletes without asking, after an `Applying prune` notice;
   - no terminal, or `--json` without `--no-confirm`: `InteractionRequiredError`
     (exit 1), nothing deleted.
-- Deletion: a symlinked folder is unlinked, never followed; a directory is
-  removed with `shutil.rmtree`; a folder already gone is fine. Sync Bases are
-  deleted per record as `reset --unusable` does now (`discard_corrupt_files`,
-  then `delete` per identity). Sync Base identities are never printed, only
-  counts, because they may hold control characters.
-- Human listing: one row per folder (`local override` or `state`, then the
-  escaped full path) and one row per repo with unusable Sync Bases
-  (`<repo>: N corrupt, M orphaned`). Result line after deletion:
-  `pruned N folders and M unusable Sync Bases` (singular for one).
+- Deletion: `shutil.rmtree` per folder; a folder already gone is fine. Sync
+  Bases are deleted per record (`discard_corrupt_files`, then `delete` per
+  identity). Sync Base identities are never printed, only counts, because they
+  may hold control characters.
+- Human listing: one `state <escaped path>` row per folder and one
+  `Sync Bases <repo>: N corrupt, M orphaned` row per repo with unusable Sync
+  Bases. Result line: `pruned N folders and M unusable Sync Bases` (singular
+  for one).
 - JSON: `{"operation": "prune", "mode": "dry-run" | "execute", "folders":
-  [{"kind": "local_override" | "state", "path": "..."}], "sync_bases":
-  [{"repo": "...", "corrupt": N, "orphaned": M}]}`.
+  ["<path>", ...], "sync_bases": [{"repo": "...", "corrupt": N, "orphaned":
+  M}]}`.
+
+### XDG roots
+
+- An empty or relative `XDG_CONFIG_HOME`, `XDG_STATE_HOME` or `XDG_DATA_HOME`
+  means its default, per the XDG Base Directory spec.
 
 ### Removed
 
 - `reset sync-base --unusable [repo]`, `reset_unusable_sync_bases`, its emitter
   and tests. `reset sync-base <sync-unit>` becomes a plain required argument.
+- From the first version: deleting local override folders, the entry-by-entry
+  path walk, `RepoConfig.declared_path` and `expand_declared_path`, and the
+  name and hidden-entry rule.
 
 ## Work Plan
 
@@ -113,6 +140,13 @@ so `reset` means "discard something valid on purpose" and `prune` means
 5. [x] Scoped tests, then the full suite once.
 6. [x] Independent review; fix findings.
 7. [x] PR closing #381 (#385).
+8. [ ] S2 revision: independent agent rewrites `tests/cli/test_prune.py` from
+   this Behavior section; the changed cases fail on cec361b.
+9. [ ] `prune.py` state-only positive rule; doctor local override report;
+   remove the path walk and `declared_path`; `cli_emit` listing and JSON.
+10. [ ] Docs and skill.
+11. [ ] Scoped tests, full suite, independent review.
+12. [ ] Update PR #385.
 
 ## Progress
 
@@ -143,3 +177,4 @@ so `reset` means "discard something valid on purpose" and `prune` means
   rooted dotman in the current directory; now the XDG default, per spec.
   Links into `repos/` from elsewhere (inside a checkout, package targets) are
   out of reach and documented; the confirmation list is the safeguard.
+- 2026-12-07: owner chose option S2 (see Intention); plan revised.
