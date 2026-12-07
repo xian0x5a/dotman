@@ -143,3 +143,14 @@ def test_repo_with_no_written_sources_is_not_named_in_the_recap(live_only_writes
     assert main(["--config", config, "--no-confirm", "sync", "--commit"]) == 0
 
     assert "main commit" not in capsys.readouterr().out
+
+
+def test_failed_run_that_wrote_no_sources_gets_no_commit_result_in_json(tmp_path, monkeypatch, capsys):
+    make_engine(tmp_path, monkeypatch, [
+        ("first", "push-only", b"repo", b"live", '[targets.first.hooks]\npre_push = "exit 9"'),
+    ])
+
+    assert main(["--config", str(tmp_path / "config.toml"), "--json", "--no-confirm", "sync", "--commit"]) == 1
+
+    [item] = json.loads(capsys.readouterr().out)["commit_work"]
+    assert (item["selected"], item["result"]) == (True, None)
