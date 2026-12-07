@@ -282,6 +282,21 @@ def test_register_rejects_invalid_input_with_a_usage_error_and_leaves_the_config
     assert config_path.read_bytes() == before
 
 
+def test_register_refuses_a_layout_where_the_new_table_would_change_other_repos(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    # With top-level dotted keys, tomlkit would insert [repos.fresh] between
+    # them and capture `repos.main.order` into the new table.
+    config_path = write_config(tmp_path, 'repos.main.path = "/nonexistent/main"\nrepos.main.order = 10\n')
+    before = config_path.read_bytes()
+
+    exit_code, out, err = run(["--config", str(config_path), "register", "fresh", str(make_repo_dir(tmp_path))], capsys)
+
+    assert exit_code == 2, out + err
+    assert "without changing its other entries" in err
+    assert config_path.read_bytes() == before
+
+
 def test_register_names_the_repo_in_the_already_registered_error(
     tmp_path: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:

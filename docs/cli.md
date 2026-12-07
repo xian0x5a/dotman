@@ -798,6 +798,7 @@ dotman [--config PATH] [--json] [--no-confirm] unregister <repo> [--keep-files]
 - `--order` defaults to 10 more than the highest configured `order` (10 for the first repo). `state_key` is written only when `--state-key` is given.
 - `register` runs config loading's validation on the result before writing: a bad name, a duplicate `order` or `state_key`, an unprintable path, a name that is already registered, or any other invalid section is a usage error (exit 2) and the file is not touched.
 - When `[repos]` holds inline tables (`main = { path = "...", order = 10 }`), the new entry is inline too.
+- Both commands check that the edit changes only that one repo entry. In a layout where it cannot be placed cleanly, such as top-level dotted keys (`repos.main.path = ...`), `register` exits 2 and points at `dotman edit config`; the file is not touched.
 - `unregister` removes the repo's table together with a comment block directly above it, then deletes the repo's local override folder (`$XDG_CONFIG_HOME/dotman/repos/<repo>/`) and state folder (`$XDG_STATE_HOME/dotman/repos/<state_key>/`, tracked packages and Sync Bases). `--keep-files` keeps both folders.
 - Deleting asks for confirmation and lists the folders; declining changes nothing and exits 130. `--no-confirm` deletes without asking. Without a terminal, or under `--json` without `--no-confirm`, `unregister` exits 1 before changing anything, unless `--keep-files` is given or neither folder exists.
 - A folder that is a symlink is unlinked; its target stays.

@@ -71,18 +71,23 @@ def register_repo(
     if repos is None:
         repos = tomlkit.table(is_super_table=True)
         document["repos"] = repos
-    entry = _repo_entry(
-        path=_config_path_value(path),
-        order=order if order is not None else _next_order(repos_payload),
-        state_key=state_key,
-        inline=_uses_inline_entries(repos),
-    )
-    repos[name] = entry
+    entry_payload: dict[str, object] = {
+        "path": _config_path_value(path),
+        "order": order if order is not None else _next_order(repos_payload),
+        **({"state_key": state_key} if state_key is not None else {}),
+    }
+    repos[name] = _repo_entry(entry_payload, inline=_uses_inline_entries(repos))
     new_text = render_document_text(document, choose_line_ending(detect_line_ending(text)))
     if not text:
         # tomlkit opens a new document's first table with a blank line.
         new_text = new_text.lstrip("\n")
 
+    _require_only_repo_change(
+        new_text,
+        expected={**payload, "repos": {**repos_payload, name: entry_payload}},
+        config_path=config_path,
+        change=f"add repo '{name}' to",
+    )
     config = _validated_config(new_text, config_path=config_path)
     repo = config.repos[name]
     if not repo.path.is_dir():
@@ -122,10 +127,18 @@ def unregister_repo(config_path: Path, unregistration: RepoUnregistration, *, de
     config is written first, so a failed write leaves the folders in place.
     """
     with OperationLock.acquire(default_state_root()):
+        name = unregistration.repo.name
         text = _read_config_text(config_path)
+        payload = load_toml_text(text, context="manager config", path=config_path)
         document = parse_source_text(text)
-        delete_key_path(document, ("repos", unregistration.repo.name))
+        delete_key_path(document, ("repos", name))
         new_text = render_document_text(document, choose_line_ending(detect_line_ending(text)))
+        _require_only_repo_change(
+            new_text,
+            expected={**payload, "repos": {key: value for key, value in payload["repos"].items() if key != name}},
+            config_path=config_path,
+            change=f"remove repo '{name}' from",
+        )
         _validated_config(new_text, config_path=config_path)
         write_text_atomic(config_path, new_text)
         if delete_folders:
@@ -140,6 +153,21 @@ def _read_config_text(config_path: Path) -> str:
         raise ManagerConfigLoadError(path=config_path, detail="manager config path is not a file")
     # newline="" keeps CRLF, so the rewrite can keep the file's line endings.
     return config_path.read_text(encoding="utf-8", newline="")
+
+
+def _require_only_repo_change(new_text: str, *, expected: dict[str, object], config_path: Path, change: str) -> None:
+    """Refuse an edit that changes anything besides the one repo entry.
+
+    tomlkit misplaces a table in some layouts: with top-level dotted keys
+    (`repos.main.path = ...`, `repos.main.order = ...`), a new `[repos.b]` lands
+    between them and captures `repos.main.order`.
+    """
+    if load_toml_text(new_text, context="manager config", path=config_path) != expected:
+        raise ManagerConfigLoadError(
+            path=config_path,
+            detail=f"cannot {change} this config without changing its other entries",
+            hint="Edit the [repos] table by hand with `dotman edit config`.",
+        )
 
 
 def _validated_config(text: str, *, config_path: Path) -> ManagerConfig:
@@ -174,12 +202,9 @@ def _uses_inline_entries(repos: object) -> bool:
     return bool(entries) and isinstance(entries[-1], InlineTable)
 
 
-def _repo_entry(*, path: str, order: int, state_key: str | None, inline: bool) -> object:
+def _repo_entry(entry_payload: dict[str, object], *, inline: bool) -> object:
     entry = tomlkit.inline_table() if inline else tomlkit.table()
-    entry["path"] = path
-    entry["order"] = order
-    if state_key is not None:
-        entry["state_key"] = state_key
+    entry.update(entry_payload)
     return entry
 
 
