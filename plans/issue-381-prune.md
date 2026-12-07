@@ -72,7 +72,7 @@ so `reset` means "discard something valid on purpose" and `prune` means
 - Human listing: one row per folder (`local override` or `state`, then the
   escaped full path) and one row per repo with unusable Sync Bases
   (`<repo>: N corrupt, M orphaned`). Result line after deletion:
-  `pruned N folders and M unusable Sync Bases`.
+  `pruned N folders and M unusable Sync Bases` (singular for one).
 - JSON: `{"operation": "prune", "mode": "dry-run" | "execute", "folders":
   [{"kind": "local_override" | "state", "path": "..."}], "sync_bases":
   [{"repo": "...", "corrupt": N, "orphaned": M}]}`.
@@ -84,15 +84,15 @@ so `reset` means "discard something valid on purpose" and `prune` means
 
 ## Work Plan
 
-1. [ ] Independent agent writes tests from this Behavior section
+1. [x] Independent agent writes tests from this Behavior section
    (`tests/cli/test_prune.py`, doctor orphan-folder cases), moving the cases of
    `tests/cli/test_reset_unusable_sync_bases.py` to `prune`; they fail on main.
-2. [ ] `src/dotman/prune.py`: orphan folder discovery (shared with doctor),
+2. [x] `src/dotman/prune.py`: orphan folder discovery (shared with doctor),
    prune plan and execution; split the unusable Sync Base reset in
    `sync_base_inspection.py` into collect and discard.
-3. [ ] doctor checks, parser, `StateCommandRunner`, `cli_emit`; remove
+3. [x] doctor checks, parser, `StateCommandRunner`, `cli_emit`; remove
    `--unusable`.
-4. [ ] Docs: `docs/cli.md`, `docs/sync-base-storage.md`, `docs/sync.md`,
+4. [x] Docs: `docs/cli.md`, `docs/sync-base-storage.md`, `docs/sync.md`,
    `docs/config.md`, `docs/code-structure.md`, `skills/dotman/SKILL.md`.
 5. [ ] Scoped tests, then the full suite once.
 6. [ ] Independent review; fix findings.

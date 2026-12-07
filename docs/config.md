@@ -37,6 +37,7 @@ This reference owns user-level manager configuration. See
 - Unknown top-level keys in a local override file should fail validation.
 - A missing local override file means that repo has no machine-local overrides.
 - If a repo is renamed in manager config, its local override path should move with the new repo name.
+- A local override or state folder that no configured repo owns, left by removing or renaming a repo or changing its `state_key`, is reported by `dotman doctor` and deleted by `dotman prune` ([CLI](cli.md#prune)).
 
 ## Local Override Loading
 
