@@ -72,6 +72,9 @@ def repo_qualified_target_text(*, repo_name: str, package_id: str, target_name: 
 class RepoConfig:
     name: str
     path: Path
+    # `path` as config declares it, before `..` and links resolve: the route to
+    # the checkout, which `dotman prune` must not cut.
+    declared_path: Path
     order: int
     state_key: str
     state_path: Path

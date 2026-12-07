@@ -6,6 +6,7 @@ corrupt or orphaned Sync Bases of configured repos.
 
 from __future__ import annotations
 
+import errno
 import os
 import shutil
 import stat
@@ -57,16 +58,23 @@ def orphan_repo_folders(config: ManagerConfig, *, config_root: Path, state_root:
     Judged against this config only: a second config sharing the state root
     makes the other config's repos look orphaned.
     """
-    owned_paths = [
-        *(config_root / "repos" / repo.name for repo in config.ordered_repos),
-        *(state_root / "repos" / repo.state_key for repo in config.ordered_repos),
+    repos = config.ordered_repos
+    repo_folders = [
+        *(config_root / "repos" / repo.name for repo in repos),
+        *(state_root / "repos" / repo.state_key for repo in repos),
     ]
     kinds: tuple[tuple[Literal["local_override", "state"], Path], ...] = (
         ("local_override", config_root / "repos"),
         ("state", state_root / "repos"),
     )
     try:
-        seen = set().union(*(_entries_on_the_way(path) for path in owned_paths))
+        # What a configured repo uses: its checkout, its folders, and what they hold
+        # (`local.toml` and `tracked-packages.toml` may be links into another folder).
+        used_paths = [
+            *(repo.declared_path for repo in repos),
+            *(path for folder in repo_folders for path in (folder, *_children(folder))),
+        ]
+        seen = set().union(*(_entries_on_the_way(path) for path in used_paths))
         orphans: list[OrphanFolder] = []
         for kind, repos_dir in kinds:
             if not repos_dir.is_dir():
@@ -85,10 +93,20 @@ def orphan_repo_folders(config: ManagerConfig, *, config_root: Path, state_root:
     return tuple(orphans)
 
 
-def _entries_on_the_way(path: Path) -> set[tuple[int, int]]:
-    """Every entry a repo's folder path passes through: each folder, each link, and the target.
+def _children(folder: Path) -> list[Path]:
+    try:
+        return list(folder.iterdir())
+    except OSError as exc:
+        # A missing folder, a file, or a link loop holds nothing.
+        if exc.errno in (errno.ENOENT, errno.ENOTDIR, errno.ELOOP):
+            return []
+        raise
 
-    The repo's folder can be a link through other links and folders under
+
+def _entries_on_the_way(path: Path) -> set[tuple[int, int]]:
+    """Every entry a path passes through: each folder, each link, and the target.
+
+    A repo's folder can be a link through other links and folders under
     `repos/` (`main -> current -> actual_main`, `main -> archive/main`,
     `main -> wrapper/sub/../../actual_main`). Deleting any entry on the way cuts
     the repo off from its files, so the path is walked one entry at a time, as
@@ -103,7 +121,8 @@ def _entries_on_the_way(path: Path) -> set[tuple[int, int]]:
     links_followed = 0
     while remaining:
         part = remaining.pop(0)
-        candidate = folder.parent if part == ".." else folder / part
+        # `folder / ".."`, not `folder.parent`: like the kernel, taking `..` needs search permission on folder.
+        candidate = folder / part
         try:
             status = candidate.lstat()
         except (FileNotFoundError, NotADirectoryError):
@@ -120,7 +139,7 @@ def _entries_on_the_way(path: Path) -> set[tuple[int, int]]:
             else:
                 remaining = [*target.parts, *remaining]
         elif stat.S_ISDIR(status.st_mode):
-            folder = candidate
+            folder = folder.parent if part == ".." else candidate
         else:
             # A file ends the path; anything after it leads nowhere.
             break

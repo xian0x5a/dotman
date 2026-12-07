@@ -41,8 +41,11 @@ so `reset` means "discard something valid on purpose" and `prune` means
   target: a folder a repo owns under another name is kept (both XDG homes as one
   directory, a case-insensitive filesystem's `Main` vs `main`), and a link to a
   repo's folder or to an orphan is its own orphan. One entry is listed once.
-- Each owned path is walked one entry at a time, as the kernel resolves it,
-  and every link and directory it passes through is kept
+- Nothing a configured repo uses is an orphan: its checkout (`path` as
+  declared, before links and `..` resolve), its local override and state
+  folders, and the entries those folders hold directly. Each such path is
+  walked one entry at a time, as the kernel resolves it (`..` taken through
+  its folder), and every link and directory it passes through is kept
   (`main -> current -> actual_main`, `main -> archive/main`,
   `main -> wrapper/sub/../../actual_main`). A path that leads nowhere
   (missing entry, a file midway, more than 40 links) keeps what it passed;
@@ -127,3 +130,9 @@ so `reset` means "discard something valid on purpose" and `prune` means
   the next link, and `..` paths, and `os.path.realpath` differs between
   Python 3.12 and 3.13. Replaced by walking each owned path entry by entry
   (fresh design after three review rounds).
+- 2026-12-07: review round 4: the walk matched the kernel on searchable paths
+  and on 3.12 and 3.13, but covered only the repo folders. A checkout stored
+  under `repos/` with another name and a folder that `local.toml` links into
+  were pruned; now the declared checkout path and the folders' entries are
+  walked too. `..` is now taken through its folder, so an unsearchable folder
+  fails as it does for the kernel.
