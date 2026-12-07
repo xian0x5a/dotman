@@ -462,7 +462,7 @@ dotman [--json] [--no-confirm] prune [-d | --dry-run]
 
 `prune` deletes what `doctor` reports as unowned or unusable:
 
-- local override folders (`$XDG_CONFIG_HOME/dotman/repos/<name>/`) whose name no configured repo has, and state folders (`$XDG_STATE_HOME/dotman/repos/<state_key>/`, tracked packages and Sync Bases) whose name no configured repo uses as `state_key`. Removing a repo from config, renaming it, or changing its `state_key` leaves such a folder. A folder is a directory, a link to one, or a dangling link; regular files and links to them are left alone. Ownership compares the entry itself, not a link's target, so a folder a repo owns under another name is kept (both XDG homes may be one directory, and a case-insensitive filesystem gives repo `Main` the folder `main`), while a link to a repo's folder or to an orphan counts as its own orphan.
+- local override folders (`$XDG_CONFIG_HOME/dotman/repos/<name>/`) whose name no configured repo has, and state folders (`$XDG_STATE_HOME/dotman/repos/<state_key>/`, tracked packages and Sync Bases) whose name no configured repo uses as `state_key`. Removing a repo from config, renaming it, or changing its `state_key` leaves such a folder. A folder is a directory, a link to one, or a dangling link; regular files and links to them are left alone. Ownership compares the entry itself, not a link's target, so a folder a repo owns under another name is kept (both XDG homes may be one directory, and a case-insensitive filesystem gives repo `Main` the folder `main`), while a link to a repo's folder or to an orphan counts as its own orphan. A directory a configured repo's folder links into is kept, also when the target is nested inside it (`main -> archive/main` keeps `archive`).
 - the corrupt and orphaned Sync Bases of configured repos, with the same classification as `doctor` (see [Sync Base workflows](sync-base-storage.md#public-inspection-and-reset)). Unversioned stores are skipped.
 
 Orphans are judged against the config in use. A second config file (`--config`) that shares the state root makes the other config's repos look orphaned, as `doctor` already reports their tracked rows.
@@ -470,7 +470,7 @@ Orphans are judged against the config in use. A second config file (`--config`) 
 - `--dry-run` lists what would be deleted and exits 0 without taking the lock.
 - Otherwise `prune` takes the [operation lock](#operation-locking) before it looks and holds it until it has deleted, then lists everything and asks once. Declining deletes nothing and exits 130. `--no-confirm` deletes without asking and prints the list as an `Applying prune` notice. Without a terminal, or under `--json` without `--no-confirm`, it exits 1 and deletes nothing.
 - A linked folder is unlinked; its target stays.
-- A folder `prune` cannot list or delete is a runtime error (exit 1); it stops at that folder and leaves the rest. `doctor` reports a `repos/` folder it cannot list as a failed check.
+- A folder `prune` cannot list or delete is a runtime error (exit 1); it stops at that folder and leaves the rest.
 - Listing rows: `local override <path>`, `state <path>`, and `Sync Bases <repo>: N corrupt, M orphaned`. Sync Base identities are never printed, because they may hold control characters. The result line is `pruned N folders and M unusable Sync Bases`, or `nothing to prune`.
 - JSON: `{"operation": "prune", "mode": "dry-run" | "execute", "folders": [{"kind": "local_override" | "state", "path": "..."}], "sync_bases": [{"repo": "...", "corrupt": N, "orphaned": M}]}`.
 

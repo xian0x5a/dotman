@@ -420,6 +420,27 @@ def test_a_link_to_a_regular_file_is_not_a_repo_folder(tmp_path, monkeypatch):
     assert link.is_symlink()
 
 
+
+def test_prune_keeps_the_folder_a_configured_repos_link_points_at(tmp_path, monkeypatch):
+    # The repo's overrides live in the link's target; deleting it deletes them.
+    engine = fixture_engine(tmp_path, monkeypatch)
+    actual = make_dir(config_repos() / "actual_main")
+    (config_repos() / "main").symlink_to("actual_main", target_is_directory=True)
+
+    assert orphan_checks(engine) == {}
+    assert run(engine, "--no-confirm", "prune") == 0
+    assert (actual / "local.toml").is_file()
+
+
+def test_prune_keeps_a_folder_holding_what_a_configured_repos_link_points_at(tmp_path, monkeypatch):
+    engine = fixture_engine(tmp_path, monkeypatch)
+    nested = make_dir(config_repos() / "archive" / "main")
+    (config_repos() / "main").symlink_to(nested, target_is_directory=True)
+
+    assert orphan_checks(engine) == {}
+    assert run(engine, "--no-confirm", "prune") == 0
+    assert (nested / "local.toml").is_file()
+
 requires_permissions = pytest.mark.skipif(os.geteuid() == 0, reason="root ignores directory permissions")
 
 
@@ -451,3 +472,25 @@ def test_doctor_reports_an_unreadable_repos_dir_as_a_failed_check(tmp_path, monk
 
     assert checks["orphan_folders"].status == "failed"
     assert "cannot list repo folders" in checks["orphan_folders"].detail
+
+
+
+@requires_permissions
+def test_a_link_into_an_unreadable_folder_is_an_orphan_that_prune_unlinks(tmp_path, monkeypatch):
+    engine = fixture_engine(tmp_path, monkeypatch)
+    locked = make_dir(tmp_path / "locked" / "inner").parent
+    link = config_repos() / "gone"
+    link.parent.mkdir(parents=True, exist_ok=True)
+    link.symlink_to(locked / "inner", target_is_directory=True)
+    orphan = make_dir(state_repos() / "oldkey", "tracked-packages.toml")
+    locked.chmod(0o000)
+    try:
+        listed = {path for _, path in orphan_checks(engine)}
+        code = run(engine, "--no-confirm", "prune")
+    finally:
+        locked.chmod(0o700)
+
+    assert listed == {link, orphan}
+    assert code == 0
+    assert not link.is_symlink() and not orphan.exists()
+    assert (locked / "inner" / "local.toml").is_file()

@@ -41,9 +41,13 @@ so `reset` means "discard something valid on purpose" and `prune` means
   target: a folder a repo owns under another name is kept (both XDG homes as one
   directory, a case-insensitive filesystem's `Main` vs `main`), and a link to a
   repo's folder or to an orphan is its own orphan. One entry is listed once.
+- A directory a configured repo's folder links into is in use, and so is
+  every directory on the way to the link's real target (`main -> archive/main`
+  keeps `archive`). A link into an unreadable folder is still an orphan link.
 - A `repos/` folder that cannot be listed, or a folder that cannot be deleted,
   is a `PruneError` (exit 1); deletion stops there. Doctor turns a listing
-  failure into a failed `orphan_folders` check.
+  failure into a failed `orphan_folders` check, where earlier doctor checks
+  do not crash on the same folder first (#384).
 - Orphans are judged against the config in use. A second config sharing the
   state root makes the other config's repos look orphaned; doctor already
   reports their tracked rows the same way. The confirmation lists every folder.
@@ -109,3 +113,8 @@ so `reset` means "discard something valid on purpose" and `prune` means
   distinct entries (a link to an orphan hid it) and a link to a regular file
   counted as a folder; switched to `lstat` entry identity. Unreadable folders
   raised raw tracebacks; now `PruneError` and a failed doctor check.
+- 2026-12-07: review round 2: a configured repo's folder linking to a sibling
+  or nested folder under `repos/` got that folder pruned, deleting the repo's
+  files; directories on the way to each owned folder's real path are now in
+  use. Entry type now comes from `lstat` first, so a link into an unreadable
+  folder no longer breaks the scan.

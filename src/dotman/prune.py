@@ -6,7 +6,10 @@ corrupt or orphaned Sync Bases of configured repos.
 
 from __future__ import annotations
 
+import errno
+import os
 import shutil
+import stat
 from collections.abc import Iterator
 from contextlib import contextmanager
 from dataclasses import dataclass
@@ -46,29 +49,79 @@ def orphan_repo_folders(config: ManagerConfig, *, config_root: Path, state_root:
     Judged against this config only: a second config sharing the state root
     makes the other config's repos look orphaned.
     """
+    owned_paths = [
+        *(config_root / "repos" / repo.name for repo in config.ordered_repos),
+        *(state_root / "repos" / repo.state_key for repo in config.ordered_repos),
+    ]
+    kinds: tuple[tuple[Literal["local_override", "state"], Path], ...] = (
+        ("local_override", config_root / "repos"),
+        ("state", state_root / "repos"),
+    )
     try:
-        owned = {
-            *(_entry_identity(config_root / "repos" / repo.name) for repo in config.ordered_repos),
-            *(_entry_identity(state_root / "repos" / repo.state_key) for repo in config.ordered_repos),
-        }
-        seen = set(owned)
+        seen, in_use = _owned_identities(owned_paths)
         orphans: list[OrphanFolder] = []
-        kinds: tuple[tuple[Literal["local_override", "state"], Path], ...] = (
-            ("local_override", config_root / "repos"),
-            ("state", state_root / "repos"),
-        )
         for kind, repos_dir in kinds:
             if not repos_dir.is_dir():
                 continue
             for entry in sorted(repos_dir.iterdir()):
-                identity = _entry_identity(entry)
-                if identity in seen or not _is_folder_entry(entry):
+                status = entry.lstat()
+                identity = (status.st_dev, status.st_ino)
+                if identity in seen:
+                    continue
+                if stat.S_ISDIR(status.st_mode):
+                    if identity in in_use:
+                        continue
+                elif not stat.S_ISLNK(status.st_mode) or _links_to_a_file(entry):
                     continue
                 seen.add(identity)
                 orphans.append(OrphanFolder(kind, entry))
     except OSError as exc:
         raise PruneError(f"cannot list repo folders: {_os_error_text(exc)}") from exc
     return tuple(orphans)
+
+
+def _owned_identities(owned_paths: list[Path]) -> tuple[set[tuple[int, int]], set[tuple[int, int]]]:
+    """The owned entries, and every directory the repos reach their folders through.
+
+    Entries compare by `lstat` (device, inode), never by name: one entry can
+    have several names (both XDG homes as one directory; repo `Main` and folder
+    `main` on a case-insensitive filesystem). A link is its own entry, so a link
+    to a repo's folder or to an orphan stays distinct from it.
+
+    An owned folder can be a link into another folder under `repos/`, even a
+    nested one (`main -> archive/main`). Deleting any directory on the way to
+    its real location deletes the repo's files, so all of them are in use.
+    """
+    owned: set[tuple[int, int]] = set()
+    in_use: set[tuple[int, int]] = set()
+    for path in owned_paths:
+        try:
+            entry = path.lstat()
+        except FileNotFoundError:
+            continue
+        owned.add((entry.st_dev, entry.st_ino))
+        try:
+            # os.path.realpath, not Path.resolve: Python 3.12 raises RuntimeError for a link loop.
+            real = Path(os.path.realpath(path, strict=True))
+        except OSError as exc:
+            # A dangling or looping link leads nowhere.
+            if exc.errno in (errno.ENOENT, errno.ELOOP):
+                continue
+            raise
+        for folder in (real, *real.parents):
+            status = folder.stat()
+            in_use.add((status.st_dev, status.st_ino))
+    return owned, in_use
+
+
+def _links_to_a_file(link: Path) -> bool:
+    # A link to a regular file is not a repo folder. Any other link (to a
+    # directory, dangling, or into an unreadable folder) is one, and unlinking
+    # it never touches its target.
+    try:
+        return stat.S_ISREG(link.stat().st_mode)
+    except OSError:
+        return False
 
 
 def plan_prune(context) -> PrunePlan:
@@ -104,36 +157,19 @@ def execute_prune(context, plan: PrunePlan) -> int:
     return discard_unusable_sync_bases(context, plan.sync_bases)
 
 
-def _entry_identity(path: Path) -> tuple[int, int] | None:
-    """The directory entry a path names, never its link target; None when absent.
-
-    One entry can have several names, so names alone would take a folder a repo
-    owns for an orphan: both XDG homes may be one directory, and a
-    case-insensitive filesystem gives repo `Main` the folder `main`. A link is
-    its own entry, so a link to a repo's folder or to an orphan stays distinct
-    from it.
-    """
-    try:
-        status = path.lstat()
-    except FileNotFoundError:
-        return None
-    return (status.st_dev, status.st_ino)
-
-
-def _is_folder_entry(entry: Path) -> bool:
-    # A directory, a link to one, or a dangling link. A regular file, or a link
-    # to one, is not a repo folder.
-    return entry.is_dir() or (entry.is_symlink() and not entry.exists())
-
-
 def _os_error_text(exc: OSError) -> str:
     location = "" if exc.filename is None else f"{terminal_safe_line(str(exc.filename))}: "
     return f"{location}{exc.strerror or exc}"
 
 
 def _delete_folder(folder: Path) -> None:
-    if folder.is_dir() and not folder.is_symlink():
-        shutil.rmtree(folder)
+    # lstat, so a link is never followed: its target may be a backup.
+    try:
+        mode = folder.lstat().st_mode
+    except FileNotFoundError:
+        # Gone since the plan, e.g. during the prompt.
         return
-    # A symlinked folder may point into a backup; only the link is dotman's.
-    folder.unlink(missing_ok=True)
+    if stat.S_ISDIR(mode):
+        shutil.rmtree(folder)
+    else:
+        folder.unlink()
