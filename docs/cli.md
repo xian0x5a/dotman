@@ -513,6 +513,8 @@ Real `push` and `pull` acquire the manager-wide non-blocking operation lock befo
 planning and hold it through review and execution. Another real Push, Pull or
 engine SyncSession using the same manager state area fails immediately with the
 normal error presentation. Preview does not acquire or create the lock.
+`unregister` holds the same lock while it edits the config and deletes the
+repo's state, so it fails immediately while one of those runs.
 Restore and unrelated state commands are outside this lock.
 
 ## Push
@@ -778,6 +780,36 @@ Examples: `dotman pull main:git.config`,
 - Examples:
   - `dotman untrack main:git@default`
   - `dotman untrack git`
+
+## Register and Unregister
+
+`register` and `unregister` edit the `[repos.<name>]` tables in the manager
+config ([config](config.md#repos)), so a repo never has to be added or removed
+by hand. Neither loads a repo. Both edit the file `--config` names (or the
+default config path), following a symlink to its target.
+
+```text
+dotman [--config PATH] [--json] register <repo> <path> [--order N] [--state-key KEY]
+dotman [--config PATH] [--json] [--no-confirm] unregister <repo> [--keep-files]
+```
+
+- `register` adds `[repos.<repo>]` after the last repo table and keeps every other line of the file as written, comments included. A missing config file is created.
+- `<path>` must be an existing directory; it does not need a `repo.toml`. A relative path is written as an absolute one from the current directory, because the config file resolves relative paths against its own directory. A path that starts with `~` or `$` (quoted, so the shell leaves it alone) is written as typed.
+- `--order` defaults to 10 more than the highest configured `order` (10 for the first repo). `state_key` is written only when `--state-key` is given.
+- `register` runs config loading's validation on the result before writing: a bad name, a duplicate `order` or `state_key`, an unprintable path, a name that is already registered, or any other invalid section is a usage error (exit 2) and the file is not touched.
+- When `[repos]` holds inline tables (`main = { path = "...", order = 10 }`), the new entry is inline too.
+- `unregister` removes the repo's table together with a comment block directly above it, then deletes the repo's local override folder (`$XDG_CONFIG_HOME/dotman/repos/<repo>/`) and state folder (`$XDG_STATE_HOME/dotman/repos/<state_key>/`, tracked packages and Sync Bases). `--keep-files` keeps both folders.
+- Deleting asks for confirmation and lists the folders; declining changes nothing and exits 130. `--no-confirm` deletes without asking. Without a terminal, or under `--json` without `--no-confirm`, `unregister` exits 1 before changing anything, unless `--keep-files` is given or neither folder exists.
+- A folder that is a symlink is unlinked; its target stays.
+- `unregister` holds the [operation lock](#operation-locking) and writes the config before it deletes folders, so a failed write deletes nothing.
+- `unregister` refuses (exit 2) to remove the only configured repo, because a config needs at least one. Register the replacement first.
+- `<repo>` is the exact configured name.
+- Human output: `registered <repo> [order N] <path>` (the `list repo` row) and `unregistered <repo>` followed by one `deleted <folder>` or `kept <folder>` line per folder that existed. JSON: `{"operation": "register", "repo": {...}}` and `{"operation": "unregister", "repo": {...}, "deleted": [...], "kept": [...]}`, where `repo` is the `list repo` entry.
+- Examples:
+  - `dotman register main ~/projects/dotfiles`
+  - `dotman register work ~/work/dotfiles --order 5`
+  - `dotman unregister work`
+  - `dotman --no-confirm unregister work --keep-files`
 
 ## Tracked Package State
 

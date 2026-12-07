@@ -36,8 +36,8 @@ Focused CLI responsibilities live in dedicated modules:
   standalone `render` and `capture` commands
 - `inspection_commands.py` — configuration-aware list, info, search, and doctor
   workflows
-- `state_commands.py` — track, untrack, add, and edit workflows composed with
-  command-specific resolution and editor interfaces
+- `state_commands.py` — track, untrack, add, edit, register, and unregister
+  workflows composed with command-specific resolution and editor interfaces
 - `restore_commands.py` — snapshot restore review, preview, and execution workflow
 - `sync_deck_command.py` — Sync, Pull and Push CLI authorization and final output
   over public session views and commands
@@ -80,6 +80,9 @@ Current responsibility split:
 - `planning.py` — shared static planning primitives through `PlanningContext`: tracked selection resolution, target metadata and ownership candidates, and hook plans
 - `planning_guards.py` — repo/package-instance/target/path-rule planning eligibility and guard diagnostics
 - `collisions.py` — tracked-target winner resolution and conflict checks
+- `repo_registration.py` — `[repos.<name>]` edits for register and unregister: validates the edited
+  config text with the loader before writing, keeps comments by the TOML transform's ownership rule, and
+  deletes an unregistered repo's local override and state folders under the manager lock
 - `printable.py` — the `str.isprintable()` rule in one place. `validate_printable` rejects authored identity at load
   (names, target `source` and `path`, path rule `pattern`/`patterns` entries, `additional_sources` entries, a repo `path`), and that
   identity prints as written afterwards. It takes an optional `hint` for the refusal (`add` uses it). Four escapes

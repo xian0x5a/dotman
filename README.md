@@ -35,13 +35,10 @@ Clone the repo to try the bundled example under `examples/repo/`:
 
 ```sh
 git clone https://github.com/xian0x5a/dotman.git ~/projects/dotman
-mkdir -p ~/.config/dotman
-cat > ~/.config/dotman/config.toml <<'EOF'
-[repos.example]
-path = "~/projects/dotman/examples/repo"
-order = 10
-EOF
+dotman register example ~/projects/dotman/examples/repo
 ```
+
+`register` writes the repo into `~/.config/dotman/config.toml`, creating it if needed. `dotman unregister example` removes it again, along with its local overrides and tracked state.
 
 Track and push one simple package. This writes the example note to `~/.config/dotman-example/note.txt`:
 

@@ -12,6 +12,7 @@ This reference owns user-level manager configuration. See
 ## Repos
 
 - User config defines the available dotman repos, not the package/group/profile schema inside a repo.
+- `dotman register` and `dotman unregister` add and remove these entries without hand-editing; `unregister` also deletes the repo's local override and state folders ([CLI](cli.md#register-and-unregister)).
 - Repos should be declared under `[repos.<name>]`.
 - Each repo entry must define `path`.
 - Repos may define `state_key` to control where tracked package state is stored under the manager state root.
