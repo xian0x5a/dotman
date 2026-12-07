@@ -1,5 +1,5 @@
 ---
-status: in-progress
+status: done
 ---
 
 # Register and unregister repos (#380)
@@ -50,7 +50,7 @@ symlinked `config.toml` keeps its link and the target file changes.
 - `--order`: default is the largest existing integer `order` + 10, or 10 when
   there is none. Written explicitly.
 - `--state-key`: written only when given.
-- The new table goes after the last `[repos.*]` table (or at the end), parsed
+- The new table goes among the existing `[repos.*]` tables (or at the end), parsed
   with the TOML transform's comment-ownership rule (`parse_document`), so the
   rest of the file stays byte-identical apart from the inserted table. Line
   endings are kept. Inline-table style `[repos]\nmain = { ... }` gets an inline
@@ -94,20 +94,27 @@ symlinked `config.toml` keeps its link and the target file changes.
 
 ## Work Plan
 
-1. [ ] Independent agent writes CLI tests from this Behavior section in
+1. [x] Independent agent writes CLI tests from this Behavior section in
    `tests/cli/test_register_repo.py`; they fail on main.
-2. [ ] `config.py`: split payload validation out of `load_manager_config` so a
+2. [x] `config.py`: split payload validation out of `load_manager_config` so a
    candidate text can be validated without writing.
-3. [ ] New `src/dotman/repo_registration.py`: document edit (insert/remove),
+3. [x] New `src/dotman/repo_registration.py`: document edit (insert/remove),
    path normalization, folder deletion.
-4. [ ] Parser (`register`, `unregister`), `StateCommandRunner` dispatch before
+4. [x] Parser (`register`, `unregister`), `StateCommandRunner` dispatch before
    engine construction, `cli_emit` output.
-5. [ ] Docs: `docs/cli.md`, `docs/config.md`, `docs/code-structure.md`,
+5. [x] Docs: `docs/cli.md`, `docs/config.md`, `docs/code-structure.md`,
    README quick start, `skills/dotman/SKILL.md`.
-6. [ ] Scoped tests, then the full suite once.
-7. [ ] Independent review; fix findings.
+6. [x] Scoped tests, then the full suite once.
+7. [x] Independent review; fix findings.
 8. [ ] PR closing #380.
 
 ## Progress
 
 - 2026-12-06: plan written; #381 filed for the doctor follow-up.
+- 2026-12-06: implemented. A probe found tomlkit misplacing a new table under
+  top-level dotted `repos.*` keys, so both commands now require the edited
+  config to equal the original plus or minus that one entry. Review fixes: an
+  empty path no longer means the current directory; one folder named twice
+  (both XDG homes one directory) is deleted once; a repo edited during the
+  confirmation is refused; a tomlkit edit that yields invalid TOML gets the
+  same refusal.

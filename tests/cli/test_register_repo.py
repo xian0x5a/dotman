@@ -261,6 +261,8 @@ def _invalid_register_cases() -> list[pytest.ParameterSet]:
         pytest.param(["fresh", "{dir}/bad\u0007dir"], id="unprintable-path"),
         pytest.param(["fresh", "{missing}"], id="path-does-not-exist"),
         pytest.param(["fresh", "{file}"], id="path-is-a-file"),
+        # Not the current directory, which "" would otherwise resolve to.
+        pytest.param(["fresh", ""], id="empty-path"),
     ]
 
 
@@ -282,12 +284,22 @@ def test_register_rejects_invalid_input_with_a_usage_error_and_leaves_the_config
     assert config_path.read_bytes() == before
 
 
-def test_register_refuses_a_layout_where_the_new_table_would_change_other_repos(
-    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+@pytest.mark.parametrize(
+    "config_text",
+    [
+        # tomlkit would insert [repos.fresh] between the dotted keys and capture
+        # `repos.main.order` into the new table.
+        pytest.param('repos.main.path = "/nonexistent/main"\nrepos.main.order = 10\n', id="captures-a-key"),
+        # ...or capture the top-level `path`, which then repeats inside [repos.fresh].
+        pytest.param(
+            'repos.main.path = "/nonexistent/main"\nrepos.main.order = 10\npath = "top"\n', id="repeats-a-key"
+        ),
+    ],
+)
+def test_register_refuses_a_layout_where_the_new_table_would_change_other_entries(
+    config_text: str, tmp_path: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
-    # With top-level dotted keys, tomlkit would insert [repos.fresh] between
-    # them and capture `repos.main.order` into the new table.
-    config_path = write_config(tmp_path, 'repos.main.path = "/nonexistent/main"\nrepos.main.order = 10\n')
+    config_path = write_config(tmp_path, config_text)
     before = config_path.read_bytes()
 
     exit_code, out, err = run(["--config", str(config_path), "register", "fresh", str(make_repo_dir(tmp_path))], capsys)
@@ -540,3 +552,41 @@ def test_unregister_keep_files_json_lists_the_folders_as_kept(
     payload = json.loads(out)
     assert payload["deleted"] == []
     assert sorted(payload["kept"]) == sorted([str(local), str(state)])
+
+
+def test_unregister_deletes_a_folder_once_when_both_xdg_homes_are_one_directory(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    monkeypatch.setenv("XDG_STATE_HOME", os.environ["XDG_CONFIG_HOME"])
+    config_path = write_config(tmp_path, TWO_REPOS)
+    folder = local_folder(tmp_path, "extra")
+    folder.mkdir(parents=True)
+
+    exit_code, out, err = run(["--config", str(config_path), "--json", "--no-confirm", "unregister", "extra"], capsys)
+
+    assert exit_code == 0, out + err
+    assert json.loads(out)["deleted"] == [str(folder)]
+    assert not folder.exists()
+
+
+def test_unregister_refuses_when_the_repo_changed_since_it_was_planned(tmp_path: Path) -> None:
+    from dotman.errors import UsageError
+    from dotman.repo_registration import plan_unregister, unregister_repo
+
+    config_path = write_config(tmp_path, TWO_REPOS)
+    _, state = make_folders(tmp_path, "extra")
+    unregistration = plan_unregister(load_manager_config(config_path), "extra")
+    # Edited while the confirmation was open: the planned state folder now belongs to main.
+    config_path.write_text(
+        TWO_REPOS.replace('order = 10\n', 'order = 10\nstate_key = "extra"\n').replace(
+            "order = 20\n", 'order = 20\nstate_key = "other"\n'
+        ),
+        encoding="utf-8",
+    )
+    before = config_path.read_bytes()
+
+    with pytest.raises(UsageError, match="changed"):
+        unregister_repo(config_path.resolve(), unregistration, delete_folders=True)
+
+    assert config_path.read_bytes() == before
+    assert state.exists()

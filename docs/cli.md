@@ -793,8 +793,8 @@ dotman [--config PATH] [--json] register <repo> <path> [--order N] [--state-key 
 dotman [--config PATH] [--json] [--no-confirm] unregister <repo> [--keep-files]
 ```
 
-- `register` adds `[repos.<repo>]` after the last repo table and keeps every other line of the file as written, comments included. A missing config file is created.
-- `<path>` must be an existing directory; it does not need a `repo.toml`. A relative path is written as an absolute one from the current directory, because the config file resolves relative paths against its own directory. A path that starts with `~` or `$` (quoted, so the shell leaves it alone) is written as typed.
+- `register` adds `[repos.<repo>]` among the existing repo tables (after the first run of them, when other tables split them) and keeps every other line of the file as written, comments included. A missing config file is created.
+- `<path>` must be a non-empty path to an existing directory; it does not need a `repo.toml`. A relative path is written as an absolute one from the current directory, because the config file resolves relative paths against its own directory. A path that starts with `~` or `$` (quoted, so the shell leaves it alone) is written as typed.
 - `--order` defaults to 10 more than the highest configured `order` (10 for the first repo). `state_key` is written only when `--state-key` is given.
 - `register` runs config loading's validation on the result before writing: a bad name, a duplicate `order` or `state_key`, an unprintable path, a name that is already registered, or any other invalid section is a usage error (exit 2) and the file is not touched.
 - When `[repos]` holds inline tables (`main = { path = "...", order = 10 }`), the new entry is inline too.

@@ -30,7 +30,7 @@ from dotman.errors import UsageError
 from dotman.models import ManagerConfig, RepoConfig
 from dotman.operation_lock import OperationLock
 from dotman.printable import terminal_safe_line, validate_printable
-from dotman.toml_utils import load_toml_text
+from dotman.toml_utils import TomlLoadError, load_toml_text
 from dotman.transforms.toml import (
     choose_line_ending,
     delete_key_path,
@@ -55,6 +55,9 @@ def register_repo(
     """Add `[repos.<name>]` to the config at config_path, creating the file when missing."""
     # The loader's own checks, run on the arguments first so their errors name the argument.
     validate_repo_name(name)
+    if not path.strip():
+        # Would otherwise become the current directory, e.g. from an unset "$VAR".
+        raise UsageError(f"repo '{name}' path must not be empty")
     validate_printable(path, kind="path", context=f"repo '{name}'")
     if state_key is not None:
         state_key = validate_state_key(state_key, repo_name=name)
@@ -114,10 +117,15 @@ def plan_unregister(config: ManagerConfig, name: str) -> RepoUnregistration:
         )
     # Unresolved on purpose: a folder that is a symlink must be unlinked, not followed.
     candidates = (default_config_root() / "repos" / repo.name, default_state_root() / "repos" / repo.state_key)
-    return RepoUnregistration(
-        repo=repo,
-        folders=tuple(folder for folder in candidates if folder.is_symlink() or folder.exists()),
-    )
+    folders: list[Path] = []
+    identities: set[Path] = set()
+    for folder in candidates:
+        # With one directory as both XDG homes and the name as state_key, both candidates are one folder.
+        identity = folder.parent.resolve() / folder.name
+        if identity not in identities and (folder.is_symlink() or folder.exists()):
+            identities.add(identity)
+            folders.append(folder)
+    return RepoUnregistration(repo=repo, folders=tuple(folders))
 
 
 def unregister_repo(config_path: Path, unregistration: RepoUnregistration, *, delete_folders: bool) -> None:
@@ -129,6 +137,10 @@ def unregister_repo(config_path: Path, unregistration: RepoUnregistration, *, de
     with OperationLock.acquire(default_state_root()):
         name = unregistration.repo.name
         text = _read_config_text(config_path)
+        # The folders come from the entry as it was planned; an edit since then could
+        # point them at another repo's state.
+        if _validated_config(text, config_path=config_path).repos.get(name) != unregistration.repo:
+            raise UsageError(f"repo '{name}' changed in {config_path} since unregister read it; nothing was changed")
         payload = load_toml_text(text, context="manager config", path=config_path)
         document = parse_source_text(text)
         delete_key_path(document, ("repos", name))
@@ -162,7 +174,12 @@ def _require_only_repo_change(new_text: str, *, expected: dict[str, object], con
     (`repos.main.path = ...`, `repos.main.order = ...`), a new `[repos.b]` lands
     between them and captures `repos.main.order`.
     """
-    if load_toml_text(new_text, context="manager config", path=config_path) != expected:
+    try:
+        unchanged = load_toml_text(new_text, context="manager config", path=config_path) == expected
+    except TomlLoadError:
+        # tomlkit can also misplace a table so that a later key repeats one inside it.
+        unchanged = False
+    if not unchanged:
         raise ManagerConfigLoadError(
             path=config_path,
             detail=f"cannot {change} this config without changing its other entries",
@@ -209,8 +226,9 @@ def _repo_entry(entry_payload: dict[str, object], *, inline: bool) -> object:
 
 
 def _delete_folder(folder: Path) -> None:
-    if folder.is_symlink() or not folder.is_dir():
-        # A symlinked folder may point into a backup; only the link is the repo's.
-        folder.unlink()
+    if folder.is_dir() and not folder.is_symlink():
+        shutil.rmtree(folder)
         return
-    shutil.rmtree(folder)
+    # A symlinked folder may point into a backup; only the link is the repo's.
+    # missing_ok: the folder may be gone since the plan, e.g. during the prompt.
+    folder.unlink(missing_ok=True)
