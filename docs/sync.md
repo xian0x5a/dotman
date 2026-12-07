@@ -454,7 +454,7 @@ repository sources only through deliberate Editor changes.
   Below the repo path, names must match: git compares them by exact case, and a
   case-sensitive checkout of the repo would not find a misspelled source. On a
   case-insensitive file system, a source whose configured name differs from the
-  file on disk only in case fails the commit and names both spellings.
+  file on disk in letter case fails that repo's commit, naming both spellings.
 - The message comes from `[git] commit_message` ([config](config.md#git)). It
   names only the targets whose sources the commit records; the Deck's message
   is a prediction before the run, so it may count a source git later leaves out.

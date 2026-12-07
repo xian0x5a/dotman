@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import os
+import unicodedata
 from dataclasses import dataclass, replace
 from pathlib import Path
 from string import Formatter
@@ -124,7 +125,7 @@ def committable_paths(tree: GitWorkTree, paths: Sequence[Path], runtime: Command
     for path in paths:
         if (on_disk := _case_variant_on_disk(tree.root, path)) is not None:
             raise CommitFailed(f"{path.relative_to(tree.root)} is spelled {on_disk} on disk; "
-                               "fix its case in package.toml")
+                               "use that spelling in its configuration")
     _staged, changed = _changes_to_record(tree, paths, runtime)
     changed_paths = [tree.root / name for name in changed]
     # A directory source covers the changed files below it.
@@ -133,23 +134,40 @@ def committable_paths(tree: GitWorkTree, paths: Sequence[Path], runtime: Command
 
 
 def _case_variant_on_disk(root: Path, path: Path) -> Path | None:
-    """`path` relative to `root` as spelled on disk, when that differs only in letter case."""
+    """`path` relative to `root` as spelled on disk, when that differs in letter case.
+
+    The disk cannot tell past a deleted component or a directory one may enter
+    but not list; a difference found above that point still counts.
+    """
+    configured = path.relative_to(root).parts
     directory, spelled = root, []
-    for part in path.relative_to(root).parts:
+    for part in configured:
         if not os.path.lexists(directory / part):
-            # A deleted source has no spelling on disk to compare.
-            return None
-        names = os.listdir(directory)
+            break
+        try:
+            names = os.listdir(directory)
+        except OSError:
+            break
         if part not in names:
             # Only a case-insensitive file system opens a name its directory does not list.
-            part = next((name for name in names if name.casefold() == part.casefold()), None)
-            if part is None:
-                # Another equivalence, such as Unicode normalization: not a case mismatch.
-                return None
+            on_disk = next((name for name in names if _folded(name) == _folded(part)), None)
+            if on_disk is None:
+                break
+            # A difference only in Unicode normalization is not one of case; git on macOS absorbs it.
+            if _normalized(on_disk) != _normalized(part):
+                part = on_disk
         spelled.append(part)
         directory /= part
-    on_disk = Path(*spelled)
-    return on_disk if on_disk != path.relative_to(root) else None
+    on_disk = Path(*spelled, *configured[len(spelled):])
+    return on_disk if on_disk.parts != configured else None
+
+
+def _normalized(name: str) -> str:
+    return unicodedata.normalize("NFC", name)
+
+
+def _folded(name: str) -> str:
+    return _normalized(name).casefold()
 
 
 def commit_sources(tree: GitWorkTree, paths: Sequence[Path], message: str, runtime: CommandRuntime) -> str | None:
