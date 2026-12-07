@@ -1493,19 +1493,19 @@ class ProposalSession:
         return tuple(commits), tuple(steps)
 
     def _commit_repository(self, repo: str, sources: dict[Path, tuple]) -> tuple[RepositoryCommit, SyncStepOutcome]:
-        root, runtime = self._commit_trees[repo].root, self._context.projection.command_runtime
+        tree, runtime = self._commit_trees[repo], self._context.projection.command_runtime
         step = message = None
         try:
             self.check_cancelled()
             # Decide what the commit records first, so its message names only those targets.
-            committed = committable_paths(root, tuple(sources), runtime)
+            committed = committable_paths(tree, tuple(sources), runtime)
             if not committed:
                 return RepositoryCommit(repo, "no-changes"), _commit_step_outcome(repo, "skipped", skip_reason="no-changes")
             message = self._render_commit_message(repo, sources, committed)
             step = ExecutionStep(repo_name=repo, kind="commit", action="commit", scope_kind="repo",
                                  description=message.splitlines()[0])
             self._emit(StepStarted("repository-commit", step, 1, 1))
-            commit = commit_sources(root, committed, message, runtime)
+            commit = commit_sources(tree, committed, message, runtime)
             outcome = RepositoryCommit(repo, "committed" if commit else "no-changes", commit, message)
             status, skip_reason = ("ok", None) if commit else ("skipped", "no-changes")
         except (KeyboardInterrupt, InterruptedError):

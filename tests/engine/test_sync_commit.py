@@ -301,9 +301,10 @@ def staged_work_tree(tmp_path, files, *, gitignore=""):
 
 def commit_written_sources(root, sources):
     runtime = ProductionCommandRuntime()
-    paths = committable_paths(root, tuple(root / source for source in sources), runtime)
+    tree = probe_work_tree(root, runtime)
+    paths = committable_paths(tree, tuple(root / source for source in sources), runtime)
     # Sync calls commit_sources only when committable_paths found changes.
-    return commit_sources(root, paths, "commit sources", runtime) if paths else None
+    return commit_sources(tree, paths, "commit sources", runtime) if paths else None
 
 
 def test_commit_keeps_a_staged_deletion_inside_a_directory_source(tmp_path):

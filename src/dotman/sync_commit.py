@@ -103,25 +103,26 @@ def probe_work_tree(path: Path, runtime: CommandRuntime) -> GitWorkTree | None:
     return GitWorkTree(root, branch.stdout_text.strip() or None if branch.exit_code == 0 else None)
 
 
-def committable_paths(root: Path, paths: Sequence[Path], runtime: CommandRuntime) -> tuple[Path, ...]:
+def committable_paths(tree: GitWorkTree, paths: Sequence[Path], runtime: CommandRuntime) -> tuple[Path, ...]:
     """The `paths` with changes a commit would record, decided before anything is staged.
 
     Like `git add -A`, git status leaves out untracked sources git ignores: they
     are kept out of history on purpose. It also leaves out unchanged sources and
     deleted sources git never tracked, so the message can describe exactly these.
     """
-    _staged, changed = _changes_to_record(root, paths, runtime)
+    _staged, changed = _changes_to_record(tree, paths, runtime)
     # A directory source covers the changed files below it.
     covered = set(changed).union(*(name.parents for name in changed))
     return tuple(path for path in dict.fromkeys(paths) if path in covered)
 
 
-def commit_sources(root: Path, paths: Sequence[Path], message: str, runtime: CommandRuntime) -> str | None:
+def commit_sources(tree: GitWorkTree, paths: Sequence[Path], message: str, runtime: CommandRuntime) -> str | None:
     """Commit exactly `paths` from `committable_paths`; unrelated staged or unstaged work stays as it was.
 
     Returns the short commit hash, or None when the paths match HEAD.
     """
-    to_stage, recorded = _changes_to_record(root, paths, runtime)
+    root = tree.root
+    to_stage, recorded = _changes_to_record(tree, paths, runtime)
     # Each git call needs names: an empty pathspec means the whole work tree.
     if not recorded:
         return None
@@ -139,7 +140,7 @@ def commit_sources(root: Path, paths: Sequence[Path], message: str, runtime: Com
 
 
 def _changes_to_record(
-    root: Path, paths: Sequence[Path], runtime: CommandRuntime,
+    tree: GitWorkTree, paths: Sequence[Path], runtime: CommandRuntime,
 ) -> tuple[tuple[Path, ...], tuple[Path, ...]]:
     """The changed files under `paths` that need staging, and all the files a commit records.
 
@@ -152,6 +153,7 @@ def _changes_to_record(
     as one directory entry (trailing slash) where `git add` fails or records a
     gitlink, so it is left out like an ignored source.
     """
+    root = tree.root
     status = _git(runtime, root, "status", "--porcelain", "-z", "--no-renames", "--untracked-files=all",
                   "--", *map(str, paths))
     # Each -z entry is "XY <path>", relative to the work tree root.
