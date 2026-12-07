@@ -384,6 +384,14 @@ def render_payload_section_label(label: str, *, use_color: bool) -> str:
     return style_text(label, *MENU_HINT_STYLE)
 
 
+def render_folder_outcome(outcome: str, *, use_color: bool) -> str:
+    """`deleted` in the delete action's color, `kept` dimmed like a hint."""
+    if not use_color:
+        return outcome
+    style = MENU_ACTION_STYLE_BY_NAME["delete"] if outcome == "deleted" else MENU_HINT_STYLE
+    return style_text(outcome, *style)
+
+
 def render_payload_action(action: str, *, use_color: bool) -> str:
     if not use_color:
         return action

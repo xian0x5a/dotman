@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import os
 from pathlib import Path
+from typing import Any
 
 from dotman.errors import UsageError
 from dotman.models import GitConfig, ManagerConfig, RepoConfig, SnapshotConfig, UiConfig, UiMenusConfig
@@ -158,20 +159,23 @@ def _load_repo_entry(
 def load_manager_config(config_path: str | Path | None = None) -> ManagerConfig:
     resolved_path = Path(config_path) if config_path is not None else default_config_path()
     resolved_path = resolved_path.expanduser().resolve()
-    missing_config_hint = "Create config.toml with at least one [repos.<name>] entry, or pass --config <config-path>."
     if not resolved_path.exists():
         raise ManagerConfigLoadError(
             path=resolved_path,
             detail="manager config file does not exist",
-            hint=missing_config_hint,
+            hint="Run `dotman register <name> <path>` to create it, or pass --config <config-path>.",
         )
     if not resolved_path.is_file():
         raise ManagerConfigLoadError(
             path=resolved_path,
             detail="manager config path is not a file",
-            hint=missing_config_hint,
+            hint="Create config.toml with at least one [repos.<name>] entry, or pass --config <config-path>.",
         )
-    payload = load_toml_file(resolved_path, context="manager config")
+    return manager_config_from_payload(load_toml_file(resolved_path, context="manager config"), config_path=resolved_path)
+
+
+def manager_config_from_payload(payload: dict[str, Any], *, config_path: Path) -> ManagerConfig:
+    """Validate a parsed config.toml, so an edit can be checked before it is written."""
     repos_payload = payload.get("repos")
     if not isinstance(repos_payload, dict) or not repos_payload:
         raise UsageError("config must define at least one [repos.<name>] entry")
@@ -184,13 +188,13 @@ def load_manager_config(config_path: str | Path | None = None) -> ManagerConfig:
             repos[repo_name] = _load_repo_entry(
                 repo_name,
                 repo_payload,
-                config_dir=resolved_path.parent,
+                config_dir=config_path.parent,
                 seen_orders=seen_orders,
                 seen_state_keys=seen_state_keys,
             )
         except UsageError as exc:
             # Every `[repos]` entry error has this shape, so the user knows which file to open.
-            raise ManagerConfigLoadError(path=resolved_path, detail=str(exc)) from None
+            raise ManagerConfigLoadError(path=config_path, detail=str(exc)) from None
 
     symlinks_payload = payload.get("symlinks", {})
     if not isinstance(symlinks_payload, dict):
@@ -216,7 +220,7 @@ def load_manager_config(config_path: str | Path | None = None) -> ManagerConfig:
     if snapshot_path_value is not None and not isinstance(snapshot_path_value, str):
         raise UsageError("config snapshots.path must be a string")
     snapshot_path = (
-        expand_path(snapshot_path_value, base_dir=resolved_path.parent)
+        expand_path(snapshot_path_value, base_dir=config_path.parent)
         if snapshot_path_value is not None
         else default_snapshot_root().resolve()
     )
@@ -251,7 +255,7 @@ def load_manager_config(config_path: str | Path | None = None) -> ManagerConfig:
                        if "commit_message" in git_payload else {}))
 
     return ManagerConfig(
-        config_path=resolved_path,
+        config_path=config_path,
         repos=repos,
         snapshots=SnapshotConfig(
             enabled=enabled_value,

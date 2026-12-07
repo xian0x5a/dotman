@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import json
 import os
+import tomllib
 from pathlib import Path
 
 import pytest
@@ -48,8 +49,9 @@ order = 20
 """
 
 
+# tests/conftest.py points the XDG homes into tmp_path; read them back rather than guess.
 def config_home(tmp_path: Path) -> Path:
-    return tmp_path / "xdg-config"
+    return Path(os.environ["XDG_CONFIG_HOME"])
 
 
 def default_config(tmp_path: Path) -> Path:
@@ -73,7 +75,7 @@ def local_folder(tmp_path: Path, name: str) -> Path:
 
 
 def state_folder(tmp_path: Path, state_key: str) -> Path:
-    return tmp_path / "xdg-state" / "dotman" / "repos" / state_key
+    return Path(os.environ["XDG_STATE_HOME"]) / "dotman" / "repos" / state_key
 
 
 def make_folders(tmp_path: Path, name: str, state_key: str | None = None) -> tuple[Path, Path]:
@@ -184,7 +186,8 @@ def test_register_omits_state_key_when_not_given(tmp_path: Path, capsys: pytest.
     exit_code, out, err = run(["--config", str(config_path), "register", "fresh", str(repo_dir)], capsys)
 
     assert exit_code == 0, out + err
-    assert "state_key" not in config_path.read_text(encoding="utf-8")
+    # Parsed, not a text search: tmp_path itself contains "state_key".
+    assert "state_key" not in tomllib.loads(config_path.read_text(encoding="utf-8"))["repos"]["fresh"]
 
 
 # --- register: path normalization -----------------------------------------------------------

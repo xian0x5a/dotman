@@ -211,13 +211,46 @@ def emit_repos(*, repos: Sequence[Any], json_output: bool, use_color: bool) -> i
         return 0
 
     for repo in repos:
-        repo_name = cli_style.style_text(repo.name, "1") if use_color else repo.name
-        order_badge = cli_style.render_menu_badge(f"[order {repo.order}]", use_color=use_color)
-        state_annotation = "" if repo.state_key == repo.name else f"state_key: {repo.state_key}"
-        print(
-            f"{cli_style.join_menu_display_fields(repo_name, order_badge, terminal_safe_line(str(repo.path)))}"
-            f"{cli_style.render_annotation_parentheses(state_annotation, use_color=use_color)}"
-        )
+        print(_repo_row(repo, use_color=use_color))
+    return 0
+
+
+def _repo_row(repo: Any, *, use_color: bool) -> str:
+    repo_name = cli_style.style_text(repo.name, "1") if use_color else repo.name
+    order_badge = cli_style.render_menu_badge(f"[order {repo.order}]", use_color=use_color)
+    state_annotation = "" if repo.state_key == repo.name else f"state_key: {repo.state_key}"
+    return (
+        f"{cli_style.join_menu_display_fields(repo_name, order_badge, terminal_safe_line(str(repo.path)))}"
+        f"{cli_style.render_annotation_parentheses(state_annotation, use_color=use_color)}"
+    )
+
+
+def emit_registered_repo(*, repo: Any, json_output: bool, use_color: bool) -> int:
+    payload = {"mode": "state-only", "operation": "register", "repo": _repo_config_to_dict(repo)}
+    if json_output:
+        print(json.dumps(payload, indent=2, sort_keys=True))
+        return 0
+    print(f"registered {_repo_row(repo, use_color=use_color)}")
+    return 0
+
+
+def emit_unregistered_repo(*, unregistration: Any, deleted: bool, json_output: bool, use_color: bool) -> int:
+    folders = [str(folder) for folder in unregistration.folders]
+    payload = {
+        "mode": "state-only",
+        "operation": "unregister",
+        "repo": _repo_config_to_dict(unregistration.repo),
+        "deleted": folders if deleted else [],
+        "kept": [] if deleted else folders,
+    }
+    if json_output:
+        print(json.dumps(payload, indent=2, sort_keys=True))
+        return 0
+    repo_name = cli_style.style_text(unregistration.repo.name, "1") if use_color else unregistration.repo.name
+    print(f"unregistered {repo_name}")
+    outcome = cli_style.render_folder_outcome("deleted" if deleted else "kept", use_color=use_color)
+    for folder in folders:
+        print(f"  {outcome} {terminal_safe_line(folder)}")
     return 0
 
 

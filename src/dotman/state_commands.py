@@ -5,13 +5,17 @@ from pathlib import Path
 from typing import Any, Protocol
 
 from dotman import cli_emit
+from dotman.command_runtime import INTERRUPTED_EXIT_CODE
 from dotman.interaction_policy import InteractionRequiredError
 from dotman.add import AddOperationResult, AddReviewResult, prepare_add_to_package, write_add_result
 from dotman.add_resolution import AddResolver
 from dotman.config import default_config_path, load_manager_config
 from dotman.edit_resolution import EditResolver
 from dotman.engine import DotmanEngine
-from dotman.interaction import Interaction
+from dotman.interaction import ConfirmationRequest, Interaction
+from dotman.printable import terminal_safe_line
+from dotman.repo_registration import RepoUnregistration, plan_unregister, register_repo, unregister_repo
+from dotman.terminal import emit_interrupt_notice
 from dotman.track_resolution import TrackResolver
 from dotman.ui_context import ui_config_scope
 from dotman.untrack_resolution import (
@@ -42,7 +46,7 @@ class StateCommandRuntime(Protocol):
 
 
 class StateCommandRunner:
-    command_names = frozenset({"track", "untrack", "add", "edit", "reset"})
+    command_names = frozenset({"track", "untrack", "add", "edit", "reset", "register", "unregister"})
 
     def __init__(
         self,
@@ -60,11 +64,16 @@ class StateCommandRunner:
             raise InteractionRequiredError("edit requires an editor and is unavailable with --no-confirm")
         if args.command == "edit" and args.edit_command == "config":
             return self._runtime.open_editor_path(
-                path=_resolve_edit_config_path(args.config),
+                path=_resolve_config_path(args.config),
                 missing_editor_label="Config path",
             )
         if args.command == "edit" and args.edit_command in {"local", "repo"}:
             return self._run_config_edit(args)
+        # Neither builds the engine: register must work before a config exists.
+        if args.command == "register":
+            return self._run_register(args)
+        if args.command == "unregister":
+            return self._run_unregister(args)
         if args.command not in self.command_names:
             raise ValueError(f"unsupported state-changing command '{args.command}'")
 
@@ -108,6 +117,50 @@ class StateCommandRunner:
                 path=resolver.resolve_repo_path(args.repo),
                 missing_editor_label="Repo path",
             )
+
+    def _run_register(self, args: Any) -> int:
+        repo = register_repo(
+            _resolve_config_path(args.config),
+            name=args.repo,
+            path=args.path,
+            order=args.order,
+            state_key=args.state_key,
+        )
+        return cli_emit.emit_registered_repo(repo=repo, json_output=args.json_output, use_color=self._use_color)
+
+    def _run_unregister(self, args: Any) -> int:
+        config = load_manager_config(args.config)
+        unregistration = plan_unregister(config, args.repo)
+        delete_folders = bool(unregistration.folders) and not args.keep_files
+        if delete_folders and not self._confirm_folder_deletion(unregistration, args=args):
+            emit_interrupt_notice()
+            return INTERRUPTED_EXIT_CODE
+        unregister_repo(config.config_path, unregistration, delete_folders=delete_folders)
+        return cli_emit.emit_unregistered_repo(
+            unregistration=unregistration,
+            deleted=delete_folders,
+            json_output=args.json_output,
+            use_color=self._use_color,
+        )
+
+    def _confirm_folder_deletion(self, unregistration: RepoUnregistration, *, args: Any) -> bool:
+        # No notice under --no-confirm: the result lists every deleted folder anyway.
+        if args.no_confirm:
+            return True
+        repo_name = unregistration.repo.name
+        interaction = None if args.json_output else self._runtime.interaction
+        if interaction is None:
+            raise InteractionRequiredError(
+                f"refusing to delete the local override and state folders of repo '{repo_name}' "
+                "in non-interactive mode; pass --no-confirm to delete them, or --keep-files to keep them"
+            )
+        folder_lines = "\n".join(f"  {terminal_safe_line(str(folder))}" for folder in unregistration.folders)
+        return interaction.confirm(
+            ConfirmationRequest(
+                prompt="Delete these folders? [y/n] ",
+                message=f"\nConfirm folder deletion for unregistering {repo_name}:\n{folder_lines}\n",
+            )
+        )
 
     def _run_track(self, *, args: Any, engine: DotmanEngine) -> int:
         resolution = TrackResolver(
@@ -237,6 +290,6 @@ class StateCommandRunner:
         )
 
 
-def _resolve_edit_config_path(config_path: str | None) -> Path:
+def _resolve_config_path(config_path: str | None) -> Path:
     selected_path = Path(config_path).expanduser() if config_path is not None else default_config_path()
     return selected_path.resolve()

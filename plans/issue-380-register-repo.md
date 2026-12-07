@@ -73,7 +73,8 @@ symlinked `config.toml` keeps its link and the target file changes.
 - When a folder would be deleted:
   - interactive: a confirmation listing the folders; declining aborts
     everything (interrupt notice, exit 130), nothing changes;
-  - `--no-confirm`: proceeds; human output shows the `Applying` notice;
+  - `--no-confirm`: proceeds without a notice, since the result lists each
+    deleted folder;
   - no terminal or `--json` without `--no-confirm`: `InteractionRequiredError`
     (exit 1), nothing changes.
 - Holds the manager `OperationLock` for the config write and the deletion, so

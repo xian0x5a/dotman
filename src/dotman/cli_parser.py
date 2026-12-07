@@ -403,6 +403,43 @@ def build_parser() -> argparse.ArgumentParser:
     )
     add_tracked_package_argument(untrack_parser)
 
+    register_parser = subparsers.add_parser(
+        "register",
+        help="Register a repo in manager config",
+        description="Register a repo in manager config, creating config.toml when missing",
+    )
+    register_parser.add_argument("repo", metavar="<repo>", help="New repo name")
+    register_parser.add_argument(
+        "path",
+        metavar="<path>",
+        help="Repo root directory; a relative path is taken from the current directory",
+    )
+    register_parser.add_argument(
+        "--order",
+        type=int,
+        metavar="<order>",
+        help="Search order, lower first (default: 10 more than the highest order)",
+    )
+    register_parser.add_argument(
+        "--state-key",
+        dest="state_key",
+        metavar="<state-key>",
+        help="Folder name for the repo's state under the dotman state root (default: the repo name)",
+    )
+
+    unregister_parser = subparsers.add_parser(
+        "unregister",
+        help="Unregister a repo and delete its local override and state folders",
+        description="Unregister a repo and, after confirmation, delete its local override and state folders",
+    )
+    unregister_parser.add_argument("repo", metavar="<repo>", help="Registered repo name")
+    unregister_parser.add_argument(
+        "--keep-files",
+        action="store_true",
+        dest="keep_files",
+        help="Keep the repo's local override and state folders",
+    )
+
     list_parser = subparsers.add_parser(
         "list",
         help="List tracked package state and catalog items",
