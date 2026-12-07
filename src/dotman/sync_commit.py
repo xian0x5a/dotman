@@ -117,12 +117,39 @@ def committable_paths(tree: GitWorkTree, paths: Sequence[Path], runtime: Command
     Like `git add -A`, git status leaves out untracked sources git ignores: they
     are kept out of history on purpose. It also leaves out unchanged sources and
     deleted sources git never tracked, so the message can describe exactly these.
+
+    git matches the names by exact case, so a source spelled in another case
+    than on disk would look unchanged; it fails the commit instead.
     """
+    for path in paths:
+        if (on_disk := _case_variant_on_disk(tree.root, path)) is not None:
+            raise CommitFailed(f"{path.relative_to(tree.root)} is spelled {on_disk} on disk; "
+                               "fix its case in package.toml")
     _staged, changed = _changes_to_record(tree, paths, runtime)
     changed_paths = [tree.root / name for name in changed]
     # A directory source covers the changed files below it.
     covered = set(changed_paths).union(*(path.parents for path in changed_paths))
     return tuple(path for path in dict.fromkeys(paths) if path in covered)
+
+
+def _case_variant_on_disk(root: Path, path: Path) -> Path | None:
+    """`path` relative to `root` as spelled on disk, when that differs only in letter case."""
+    directory, spelled = root, []
+    for part in path.relative_to(root).parts:
+        if not os.path.lexists(directory / part):
+            # A deleted source has no spelling on disk to compare.
+            return None
+        names = os.listdir(directory)
+        if part not in names:
+            # Only a case-insensitive file system opens a name its directory does not list.
+            part = next((name for name in names if name.casefold() == part.casefold()), None)
+            if part is None:
+                # Another equivalence, such as Unicode normalization: not a case mismatch.
+                return None
+        spelled.append(part)
+        directory /= part
+    on_disk = Path(*spelled)
+    return on_disk if on_disk != path.relative_to(root) else None
 
 
 def commit_sources(tree: GitWorkTree, paths: Sequence[Path], message: str, runtime: CommandRuntime) -> str | None:
