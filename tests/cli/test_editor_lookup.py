@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+import os
 from pathlib import Path
 
 import pytest
@@ -13,9 +14,16 @@ from dotman.interaction import ScriptedInteraction
 from tests.helpers import write_named_manager_config
 
 
-@pytest.mark.parametrize("setting", ["GIT_EDITOR", "core.editor"])
-def test_edit_add_and_doctor_agree_on_an_editor_only_git_knows(tmp_path: Path, monkeypatch, capsys, setting: str) -> None:
-    editor = tmp_path / "git-only-editor"
+@pytest.mark.parametrize(("setting", "editor_name"), [
+    ("GIT_EDITOR", b"git-only-editor"),
+    ("core.editor", b"git-only-editor"),
+    # git config may name a file whose path is not UTF-8; it must run like the same bytes in $EDITOR.
+    ("core.editor", b"editor-caf\xe9"),
+])
+def test_edit_add_and_doctor_agree_on_an_editor_only_git_knows(
+    tmp_path: Path, monkeypatch, capsys, setting: str, editor_name: bytes,
+) -> None:
+    editor = tmp_path / os.fsdecode(editor_name)
     editor.write_text("#!/bin/sh\n")
     editor.chmod(0o755)
     if setting == "GIT_EDITOR":

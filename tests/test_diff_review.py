@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import os
 import stat
 from pathlib import Path
 
@@ -236,6 +237,18 @@ def test_select_review_pager_command_uses_git_config_before_pager_env(monkeypatc
     monkeypatch.setattr("dotman.diff_review._git_configured_pager_command", lambda: "delta")
 
     assert _select_review_pager_command() == "delta"
+
+
+def test_select_review_pager_command_reads_non_utf8_git_config_like_the_environment(monkeypatch) -> None:
+    # The real `git config --get` prints the raw byte. Config from the environment
+    # outranks every config file, and pager.diff is read first.
+    monkeypatch.delenv("GIT_PAGER", raising=False)
+    monkeypatch.delenv("PAGER", raising=False)
+    monkeypatch.setenv("GIT_CONFIG_COUNT", "1")
+    monkeypatch.setenv("GIT_CONFIG_KEY_0", "pager.diff")
+    monkeypatch.setenv("GIT_CONFIG_VALUE_0", os.fsdecode(b"less-caf\xe9"))
+
+    assert _select_review_pager_command() == os.fsdecode(b"less-caf\xe9")
 
 
 def test_select_review_pager_command_uses_pager_env_after_git_config(monkeypatch) -> None:
