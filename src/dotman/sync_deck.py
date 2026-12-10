@@ -30,6 +30,7 @@ from textual.containers import Horizontal, Vertical, VerticalScroll
 from textual.errors import NoWidget
 from textual.geometry import Size
 from textual.reactive import reactive
+from textual.selection import Selection
 from textual.widget import Widget
 from textual.widgets import DataTable, Input, OptionList, Static
 from textual.widgets.option_list import Option
@@ -962,23 +963,28 @@ class LaidOutText(Widget):
 
     def replace_text(self) -> None:
         self._layouts.clear()
-        self.drop_selection()
-
-    def on_resize(self) -> None:
-        # Lines re-wrap at a new width, so offsets into the old ones point elsewhere.
-        self.drop_selection()
+        # A selection belongs to the text it was made in, not to whatever replaces it.
+        if self.is_attached and self in self.screen.selections:
+            self.screen.clear_selection()
 
     def selected_text(self) -> str:
         """The part of this text the mouse selected, or "" when there is none."""
         selection = self.screen.selections.get(self)
-        extracted = None if selection is None else self.get_selection(selection)
-        return extracted[0] if extracted else ""
+        return "" if selection is None else self.get_selection(selection)[0]
 
-    def drop_selection(self) -> None:
-        # A selection holds line and column offsets into these lines. Kept over other
-        # lines, y would copy an unrelated slice, or Textual would index past the end.
-        if self.is_attached and self in self.screen.selections:
-            self.screen.clear_selection()
+    def get_selection(self, selection: Selection) -> tuple[str, str]:
+        # A selection holds line and column offsets into lines laid out at some width.
+        # A re-wrap, or new text arriving mid-drag, can leave them past the last line,
+        # where Textual's extract raises IndexError or disagrees with the highlight.
+        # Clamp them the way the highlight does, so y copies exactly what is shown.
+        text = "\n".join(line.plain for _, line in self.laid_out_lines(self.content_size.width))
+        last_row = len(text.splitlines()) - 1
+        start, end = selection
+        if start is not None and start.y > last_row:
+            return "", "\n"
+        if end is not None and end.y > last_row:
+            end = None
+        return Selection(start, end).extract(text), "\n"
 
     def renderable(self) -> RenderableType | None:
         return self.source
