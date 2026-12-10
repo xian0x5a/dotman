@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+from collections.abc import Iterator
 from contextvars import copy_context
 from contextlib import ExitStack
 from dataclasses import dataclass, replace
@@ -16,6 +17,7 @@ import time
 from rich.console import Group, RenderableType
 from rich.padding import Padding
 from rich.rule import Rule
+from rich.segment import Segment
 from rich.style import Style
 from rich.spinner import Spinner
 from rich.table import Table
@@ -933,14 +935,40 @@ def elide_middle(label: Text, width: int) -> Text:
     return Text.assemble(label[:head], "…", label[len(label) - (kept - head):])
 
 
-class ReviewBody(Widget):
-    """Review text laid out at the current width, then shown as plain styled lines.
+class LaidOutText(Widget):
+    """A Rich renderable laid out at the current width, then shown as plain styled lines.
 
     Textual selects individual characters only in text content; a Rich table
     (which provides the hanging indents) would select only as a whole block.
     """
 
-    DEFAULT_CSS = "ReviewBody { height: auto; }"
+    DEFAULT_CSS = "LaidOutText { height: auto; }"
+    # Textual tags every rendered segment with its own selection offset, which gives
+    # each segment a distinct link id. With auto links on, every pointer move across
+    # the text would re-render the whole widget, stalling frames on a long review.
+    # Nothing here is a link.
+    auto_links = reactive(False)
+    source: reactive[RenderableType | None] = reactive(None, layout=True)
+
+    def render(self) -> Text:
+        return Text("\n").join(line for _, line in self.laid_out_lines(self.source))
+
+    def laid_out_lines(self, renderable: RenderableType | None) -> Iterator[tuple[list[Segment], Text]]:
+        """Each line of the renderable at the current width: its segments, and the text shown."""
+        if renderable is None:
+            return
+        console = self.app.console
+        options = console.options.update_width(max(self.content_size.width, 1))
+        for segments in console.render_lines(renderable, options, pad=False):
+            line = Text.assemble(*((segment.text, segment.style) for segment in segments))
+            # Strip grid padding so copied text has no trailing blanks.
+            line.rstrip()
+            yield segments, line
+
+
+class ReviewBody(LaidOutText):
+    """The review document, noting the rows its change blocks and search matches land on."""
+
     document: reactive[ReviewDocument | None] = reactive(None, layout=True)
     search: reactive[str] = reactive("", layout=True)
     # Rows where change blocks start, as laid out at the current width.
@@ -951,22 +979,15 @@ class ReviewBody(Widget):
     def render(self) -> Text:
         change_rows = []
         match_rows: dict[int, int] = {}
-        self.change_rows = self.match_rows = ()
-        if self.document is None:
-            return Text()
-        console = self.app.console
-        options = console.options.update_width(max(self.content_size.width, 1))
         lines = []
-        for segments in console.render_lines(self.document.renderable(self.search), options, pad=False):
+        renderable = None if self.document is None else self.document.renderable(self.search)
+        for segments, line in self.laid_out_lines(renderable):
             metas = [segment.style.meta for segment in segments if segment.style]
             if any(meta.get(REVIEW_CHANGE_KEY) for meta in metas):
                 change_rows.append(len(lines))
             for meta in metas:
                 if REVIEW_MATCH_KEY in meta:
                     match_rows.setdefault(meta[REVIEW_MATCH_KEY], len(lines))
-            line = Text.assemble(*((segment.text, segment.style) for segment in segments))
-            # Strip grid padding so copied text has no trailing blanks.
-            line.rstrip()
             lines.append(line)
         self.change_rows = tuple(change_rows)
         self.match_rows = tuple(row for _, row in sorted(match_rows.items()))
