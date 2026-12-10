@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import asyncio
-from collections.abc import Iterator
 from contextvars import copy_context
 from contextlib import ExitStack
 from dataclasses import dataclass, replace
@@ -26,8 +25,10 @@ from rich.text import Text
 from textual import events
 from textual.app import App, ComposeResult, SuspendNotSupported
 from textual.binding import Binding
+from textual.cache import LRUCache
 from textual.containers import Horizontal, Vertical, VerticalScroll
 from textual.errors import NoWidget
+from textual.geometry import Size
 from textual.reactive import reactive
 from textual.widget import Widget
 from textual.widgets import DataTable, Input, OptionList, Static
@@ -936,7 +937,7 @@ def elide_middle(label: Text, width: int) -> Text:
 
 
 class LaidOutText(Widget):
-    """A Rich renderable laid out at the current width, then shown as plain styled lines.
+    """A Rich renderable laid out at the widget's width, then shown as plain styled lines.
 
     Textual selects individual characters only in text content; a Rich table
     (which provides the hanging indents) would select only as a whole block.
@@ -950,20 +951,56 @@ class LaidOutText(Widget):
     auto_links = reactive(False)
     source: reactive[RenderableType | None] = reactive(None, layout=True)
 
-    def render(self) -> Text:
-        return Text("\n").join(line for _, line in self.laid_out_lines(self.source))
+    def __init__(self, *args, **kwargs) -> None:
+        super().__init__(*args, **kwargs)
+        # Arranging measures the height at the width being arranged, then rendering
+        # needs the same lines. Two widths cover a scrollbar appearing or leaving.
+        self._layouts: LRUCache[int, list[tuple[list[Segment], Text]]] = LRUCache(maxsize=2)
 
-    def laid_out_lines(self, renderable: RenderableType | None) -> Iterator[tuple[list[Segment], Text]]:
-        """Each line of the renderable at the current width: its segments, and the text shown."""
-        if renderable is None:
-            return
-        console = self.app.console
-        options = console.options.update_width(max(self.content_size.width, 1))
-        for segments in console.render_lines(renderable, options, pad=False):
-            line = Text.assemble(*((segment.text, segment.style) for segment in segments))
-            # Strip grid padding so copied text has no trailing blanks.
-            line.rstrip()
-            yield segments, line
+    def watch_source(self) -> None:
+        self.replace_text()
+
+    def replace_text(self) -> None:
+        self._layouts.clear()
+        self.drop_selection()
+
+    def on_resize(self) -> None:
+        # Lines re-wrap at a new width, so offsets into the old ones point elsewhere.
+        self.drop_selection()
+
+    def drop_selection(self) -> None:
+        # A selection holds line and column offsets into these lines. Kept over other
+        # lines, y would copy an unrelated slice, or Textual would index past the end.
+        if self.is_attached and self in self.screen.selections:
+            self.screen.clear_selection()
+
+    def renderable(self) -> RenderableType | None:
+        return self.source
+
+    def laid_out_lines(self, width: int) -> list[tuple[list[Segment], Text]]:
+        """Each line of the renderable at the width: its segments, and the text shown."""
+        width = max(width, 1)
+        lines = self._layouts.get(width)
+        if lines is None:
+            lines = []
+            if (renderable := self.renderable()) is not None:
+                console = self.app.console
+                options = console.options.update_width(width)
+                for segments in console.render_lines(renderable, options, pad=False):
+                    line = Text.assemble(*((segment.text, segment.style) for segment in segments))
+                    # Strip grid padding so copied text has no trailing blanks.
+                    line.rstrip()
+                    lines.append((segments, line))
+            self._layouts[width] = lines
+        return lines
+
+    def get_content_height(self, container: Size, viewport: Size, width: int) -> int:
+        # Textual's default re-wraps the last rendered text, laid out at the old width
+        # and without the hanging indents of the new one, so it misjudges a resize.
+        return len(self.laid_out_lines(width))
+
+    def render(self) -> Text:
+        return Text("\n").join(line for _, line in self.laid_out_lines(self.content_size.width))
 
 
 class ReviewBody(LaidOutText):
@@ -976,22 +1013,29 @@ class ReviewBody(LaidOutText):
     # Row where each search match starts, in match order.
     match_rows: tuple[int, ...] = ()
 
+    def watch_document(self) -> None:
+        self.replace_text()
+
+    def watch_search(self) -> None:
+        self.replace_text()
+
+    def renderable(self) -> RenderableType | None:
+        return None if self.document is None else self.document.renderable(self.search)
+
     def render(self) -> Text:
         change_rows = []
         match_rows: dict[int, int] = {}
-        lines = []
-        renderable = None if self.document is None else self.document.renderable(self.search)
-        for segments, line in self.laid_out_lines(renderable):
+        lines = self.laid_out_lines(self.content_size.width)
+        for row, (segments, _) in enumerate(lines):
             metas = [segment.style.meta for segment in segments if segment.style]
             if any(meta.get(REVIEW_CHANGE_KEY) for meta in metas):
-                change_rows.append(len(lines))
+                change_rows.append(row)
             for meta in metas:
                 if REVIEW_MATCH_KEY in meta:
-                    match_rows.setdefault(meta[REVIEW_MATCH_KEY], len(lines))
-            lines.append(line)
+                    match_rows.setdefault(meta[REVIEW_MATCH_KEY], row)
         self.change_rows = tuple(change_rows)
         self.match_rows = tuple(row for _, row in sorted(match_rows.items()))
-        return Text("\n").join(lines)
+        return Text("\n").join(line for _, line in lines)
 
 
 class CommitList(OptionList):
