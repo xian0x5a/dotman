@@ -970,7 +970,9 @@ class LaidOutText(Widget):
     def selected_text(self) -> str:
         """The part of this text the mouse selected, or "" when there is none."""
         selection = self.screen.selections.get(self)
-        return "" if selection is None else self.get_selection(selection)[0]
+        # Like Textual's own copy, drop trailing newlines: a drag over line ends and
+        # blank rows highlights nothing, and must not copy a bare newline.
+        return "" if selection is None else self.get_selection(selection)[0].rstrip("\n")
 
     def get_selection(self, selection: Selection) -> tuple[str, str]:
         # A selection holds line and column offsets into lines laid out at some width.
