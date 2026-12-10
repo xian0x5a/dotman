@@ -4,6 +4,7 @@ import asyncio
 import unicodedata
 
 import pytest
+from rich.text import Text
 from textual import events
 
 from textual.widgets import DataTable, Static
@@ -2005,4 +2006,81 @@ def test_merge_conflict_excerpt_styles_crlf_sides_like_lf(tmp_path, monkeypatch)
                 styles = {segment.text.strip(): segment.style for strip in review_strips(app) for segment in strip}
                 assert styles[separator].bold and styles[separator].color.number == 4, block  # ANSI blue
                 assert styles[capture_side].color.number == 4, block
+        run(interact())
+
+
+async def drag_select(pilot, body, row, start, last):
+    """Drag-select one row of `body`; the release cell is included in the selection."""
+    await pilot.mouse_down(body, offset=(start, row))
+    await pilot.hover(body, offset=(last, row))
+    await pilot.mouse_up(body, offset=(last, row))
+
+
+def test_detail_selection_does_not_carry_over_to_the_next_target(tmp_path, monkeypatch):
+    engine = make_engine(tmp_path, monkeypatch, [
+        ("one", "push-only", b"repo", b"live", ""),
+        ("two", "push-only", b"repo", b"live", ""),
+    ])
+    with engine.open_sync_session(engine.resolve_sync_scope([]), preview=True) as session:
+        app = SyncDeckApp(CommandDeck(session, use_color=False))
+
+        async def interact():
+            async with app.run_test(size=(120, 40)) as pilot:
+                await pilot.pause()
+                body = app.query_one("#detail-body")
+                lines = detail_lines(app)
+                row = next(i for i, line in enumerate(lines) if line.startswith("  Live path:"))
+                start = lines[row].index(str(tmp_path))
+                await drag_select(pilot, body, row, start, start + 7)
+                assert app.screen.get_selected_text()
+                # Clicking the detail focuses it, where j scrolls; Tab returns to the rows.
+                await pilot.press("tab", "j")
+                await pilot.pause()
+                assert app.deck.focused_row.row_id == "main:app.two"
+                await pilot.press("y")
+                assert app.clipboard == "main:app.two"
+        run(interact())
+
+
+def test_full_view_drops_a_review_selection(tmp_path, monkeypatch):
+    engine = make_engine(tmp_path, monkeypatch, [
+        ("one", "push-only", b"repo\n", b"live\n", ""),
+    ])
+    with engine.open_sync_session(engine.resolve_sync_scope([]), preview=True) as session:
+        app = SyncDeckApp(CommandDeck(session, use_color=False))
+
+        async def interact():
+            async with app.run_test(size=(80, 24)) as pilot:
+                await pilot.press("enter")
+                await pilot.pause()
+                body = app.query_one("#review-body")
+                start = body.render_line(0).text.index("main:app.one")
+                await drag_select(pilot, body, 0, start, start + 3)
+                await pilot.press("v")
+                await pilot.pause()
+                await pilot.press("y")
+                # With no selection, y copies the whole review document.
+                assert app.clipboard == Text.from_ansi(app.deck.review_text()).plain
+        run(interact())
+
+
+def test_detail_height_follows_its_text_when_an_already_wrapped_terminal_narrows(tmp_path, monkeypatch):
+    engine = make_engine(tmp_path, monkeypatch, [
+        ("one", "push-only", b"repo", b"live", ""),
+    ])
+    with engine.open_sync_session(engine.resolve_sync_scope([]), preview=True) as session:
+        app = SyncDeckApp(CommandDeck(session, use_color=False))
+
+        async def interact():
+            # Paths already wrap at 50 columns; narrowing further must re-measure
+            # from the source, not from text laid out at the old width.
+            async with app.run_test(size=(50, 60)) as pilot:
+                await pilot.pause()
+                await pilot.resize_terminal(26, 60)
+                await wait_until_idle(app, pilot)
+                lines = detail_lines(app)
+                assert any(line.strip().startswith("Observation:") for line in lines), lines
+                # The panel holds the text and no leftover blank rows.
+                assert lines[-1].strip(), lines
+                assert app.query_one("#detail").virtual_size.height == len(lines)
         run(interact())
