@@ -968,6 +968,12 @@ class LaidOutText(Widget):
         # Lines re-wrap at a new width, so offsets into the old ones point elsewhere.
         self.drop_selection()
 
+    def selected_text(self) -> str:
+        """The part of this text the mouse selected, or "" when there is none."""
+        selection = self.screen.selections.get(self)
+        extracted = None if selection is None else self.get_selection(selection)
+        return extracted[0] if extracted else ""
+
     def drop_selection(self) -> None:
         # A selection holds line and column offsets into these lines. Kept over other
         # lines, y would copy an unrelated slice, or Textual would index past the end.
@@ -1008,10 +1014,43 @@ class ReviewBody(LaidOutText):
 
     document: reactive[ReviewDocument | None] = reactive(None, layout=True)
     search: reactive[str] = reactive("", layout=True)
-    # Rows where change blocks start, as laid out at the current width.
-    change_rows: tuple[int, ...] = ()
-    # Row where each search match starts, in match order.
-    match_rows: tuple[int, ...] = ()
+
+    def __init__(self, *args, **kwargs) -> None:
+        super().__init__(*args, **kwargs)
+        # The landmarks below and the laid-out lines they were read from.
+        self._landmarks: tuple[tuple[int, ...], tuple[int, ...]] = ((), ())
+        self._landmarks_lines: list[tuple[list[Segment], Text]] | None = None
+
+    @property
+    def change_rows(self) -> tuple[int, ...]:
+        """Rows where change blocks start, as laid out at the current width."""
+        return self._read_landmarks()[0]
+
+    @property
+    def match_rows(self) -> tuple[int, ...]:
+        """Row where each search match starts, in match order."""
+        return self._read_landmarks()[1]
+
+    def _read_landmarks(self) -> tuple[tuple[int, ...], tuple[int, ...]]:
+        # Read from the layout, not noted in render(): arranging lays text out without
+        # rendering it, so a new document or search can be read before it is painted.
+        if not self.content_size.width:
+            # A hidden review has no layout; laying one out at width 1 would be wasted.
+            return (), ()
+        lines = self.laid_out_lines(self.content_size.width)
+        if self._landmarks_lines is not lines:
+            change_rows = []
+            match_rows: dict[int, int] = {}
+            for row, (segments, _) in enumerate(lines):
+                metas = [segment.style.meta for segment in segments if segment.style]
+                if any(meta.get(REVIEW_CHANGE_KEY) for meta in metas):
+                    change_rows.append(row)
+                for meta in metas:
+                    if REVIEW_MATCH_KEY in meta:
+                        match_rows.setdefault(meta[REVIEW_MATCH_KEY], row)
+            self._landmarks = (tuple(change_rows), tuple(row for _, row in sorted(match_rows.items())))
+            self._landmarks_lines = lines
+        return self._landmarks
 
     def watch_document(self) -> None:
         self.replace_text()
@@ -1021,21 +1060,6 @@ class ReviewBody(LaidOutText):
 
     def renderable(self) -> RenderableType | None:
         return None if self.document is None else self.document.renderable(self.search)
-
-    def render(self) -> Text:
-        change_rows = []
-        match_rows: dict[int, int] = {}
-        lines = self.laid_out_lines(self.content_size.width)
-        for row, (segments, _) in enumerate(lines):
-            metas = [segment.style.meta for segment in segments if segment.style]
-            if any(meta.get(REVIEW_CHANGE_KEY) for meta in metas):
-                change_rows.append(row)
-            for meta in metas:
-                if REVIEW_MATCH_KEY in meta:
-                    match_rows.setdefault(meta[REVIEW_MATCH_KEY], row)
-        self.change_rows = tuple(change_rows)
-        self.match_rows = tuple(row for _, row in sorted(match_rows.items()))
-        return Text("\n").join(line for _, line in lines)
 
 
 class CommitList(OptionList):
@@ -2035,14 +2059,16 @@ class SyncDeckApp(App[bool]):
         self.materialize(retry)
 
     def action_copy(self) -> None:
-        """Copy the mouse selection, else the full Target identity or whole review, via the terminal clipboard (OSC 52)."""
+        """Copy the detail or review selection, else the full Target identity or whole review, via the terminal clipboard (OSC 52)."""
         if self.busy or self.deck.confirming or self.query_one("#resolution", OptionList).display:
             return
         self.sync_focus()
         row = self.deck.focused_row
         if row is None:
             return
-        if selected := self.screen.get_selected_text():
+        # Only the page's own text counts; a drag over the title or hints selects chrome.
+        body = self.query_one("#review-body" if self.deck.reviewing else "#detail-body", LaidOutText)
+        if selected := body.selected_text():
             # Ctrl+C is Abort, so y also copies a mouse selection.
             text, subject = selected, "selection"
             self.screen.clear_selection()
