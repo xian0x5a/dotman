@@ -10,7 +10,7 @@ from textual import events
 from textual.widgets import DataTable, Static
 
 from dotman import sync_deck, sync_observation
-from dotman.sync_deck import CommandDeck, SyncDeckApp, WorksetTable
+from dotman.sync_deck import CommandDeck, ReviewBody, SyncDeckApp, WorksetTable
 from dotman.sync_path_policy import SyncPathError
 
 SPINNER_FRAMES = "⠋⠙⠹⠸⠼⠴⠦⠧⠇⠏"
@@ -2083,4 +2083,50 @@ def test_detail_height_follows_its_text_when_an_already_wrapped_terminal_narrows
                 # The panel holds the text and no leftover blank rows.
                 assert lines[-1].strip(), lines
                 assert app.query_one("#detail").virtual_size.height == len(lines)
+        run(interact())
+
+
+def test_full_view_search_without_matches_does_not_step_to_a_stale_match_before_the_review_is_arranged(tmp_path, monkeypatch):
+    repo, live = search_repo_and_live()
+    engine = make_engine(tmp_path, monkeypatch, [("one", "push-only", repo, live, "")])
+    with engine.open_sync_session(engine.resolve_sync_scope([]), preview=True) as session:
+        app = SyncDeckApp(CommandDeck(session, use_color=False))
+
+        async def interact():
+            async with app.run_test(size=(80, 24)) as pilot:
+                await pilot.press("enter", "v")
+                await pilot.pause()
+                await pilot.press("slash", "v", "i", "e", "w", "minus", "7", "enter")
+                await pilot.pause()
+                assert "/view-7 1/10" in help_text(app)
+                assert "view-70" in visible_review_text(app)
+                await pilot.press("home")
+                await pilot.pause()
+                assert "view-70" not in visible_review_text(app)
+                # A key can land between the search changing and Textual arranging the review.
+                body = app.query_one(ReviewBody)
+                assert body.match_rows
+                before = app.query_one("#review").scroll_y
+                body.search = "zzz"
+                app.action_step(1)
+                await pilot.pause()
+                assert app.query_one("#review").scroll_y == before
+        run(interact())
+
+
+def test_copy_key_ignores_a_selection_in_the_title(tmp_path, monkeypatch):
+    engine = make_engine(tmp_path, monkeypatch, [
+        ("one", "push-only", b"repo", b"live", ""),
+    ])
+    with engine.open_sync_session(engine.resolve_sync_scope([]), preview=True) as session:
+        app = SyncDeckApp(CommandDeck(session, use_color=False))
+
+        async def interact():
+            async with app.run_test(size=(120, 40)) as pilot:
+                await pilot.pause()
+                title = app.query_one("#title")
+                await drag_select(pilot, title, 0, 0, 3)
+                assert app.screen.get_selected_text()
+                await pilot.press("y")
+                assert app.clipboard == "main:app.one"
         run(interact())
