@@ -1164,7 +1164,9 @@ class SyncDeckApp(App[bool]):
     #detail { height: auto; max-height: 35%; border: round $foreground 30%; padding: 0 1; overflow-y: auto; }
     #detail:focus { border: round $accent; }
     #resolution { height: auto; max-height: 5; border: round $accent; margin: 0 1; }
-    #review { height: 1fr; overflow-x: hidden; }
+    /* A stable gutter keeps the width fixed when the scrollbar appears, so a long
+       review is laid out once on open instead of again one cell narrower. */
+    #review { height: 1fr; overflow-x: hidden; scrollbar-gutter: stable; }
     /* Grid, not vertical: the 1fr row caps the commit list at the space left
        under the summary (max-height: 1fr has no effect in a vertical layout). */
     #confirmation-page { height: 1fr; layout: grid; grid-size: 1; grid-rows: auto 1fr; }
