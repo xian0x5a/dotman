@@ -6,6 +6,8 @@ import unicodedata
 import pytest
 from rich.text import Text
 from textual import events
+from textual.geometry import Offset
+from textual.selection import Selection
 
 from textual.widgets import DataTable, Static
 
@@ -2129,4 +2131,31 @@ def test_copy_key_ignores_a_selection_in_the_title(tmp_path, monkeypatch):
                 assert app.screen.get_selected_text()
                 await pilot.press("y")
                 assert app.clipboard == "main:app.one"
+        run(interact())
+
+
+@pytest.mark.parametrize("start_on_a_line", [False, True], ids=["start-past-the-last-line", "end-past-the-last-line"])
+def test_copy_key_copies_what_textual_highlights_for_stale_detail_offsets(tmp_path, monkeypatch, start_on_a_line):
+    """A drag or a queued y can race a resize, leaving offsets that no longer fit the lines."""
+    engine = make_engine(tmp_path, monkeypatch, [("one", "push-only", b"repo", b"live", "")])
+    with engine.open_sync_session(engine.resolve_sync_scope([]), preview=True) as session:
+        app = SyncDeckApp(CommandDeck(session, use_color=False))
+
+        async def interact():
+            async with app.run_test(size=(120, 40)) as pilot:
+                await pilot.pause()
+                body = app.query_one("#detail-body")
+                lines = detail_lines(app)
+                if start_on_a_line:
+                    row = next(i for i, line in enumerate(lines) if line.startswith("  Live path:"))
+                    # The end column is small, so a slice cut at it differs from the highlight to the end.
+                    app.screen.selections = {body: Selection(Offset(2, row), Offset(3, len(lines) + 5))}
+                    # Textual highlights from the start offset through the end of the text.
+                    expected = "\n".join([lines[row][2:], *lines[row + 1:]]).rstrip()
+                else:
+                    app.screen.selections = {body: Selection(Offset(2, len(lines)), Offset(5, len(lines) + 2))}
+                    # Nothing is highlighted, so y copies as it does with no selection.
+                    expected = "main:app.one"
+                await pilot.press("y")
+                assert app.clipboard == expected
         run(interact())
