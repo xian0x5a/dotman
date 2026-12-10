@@ -247,10 +247,11 @@ otherwise **Use repository** is the visible fallback and Merge is unavailable.
   touched by workset batch selection. Preview offers no list.
   Review scroll position is retained per target; arrow keys, `j`/`k`,
   Page Up/Down, and the mouse wheel scroll frozen evidence.
-  `y` copies to the terminal clipboard (OSC 52): the full Target identity from the
-  workset; in review, the mouse-dragged selection when there is one, otherwise the
-  whole review text. `Ctrl+C` stays Abort; outside review, most terminals bypass
-  the deck's mouse capture with Shift+drag for ad-hoc selection.
+  `y` copies to the terminal clipboard (OSC 52): the mouse-dragged selection when
+  there is one, such as a path in the detail panel or a review line; otherwise the full
+  Target identity from the workset, or the whole review text in review. Switching
+  between workset and review drops the selection. `Ctrl+C` stays Abort; most terminals
+  also bypass the deck's mouse capture with Shift+drag for ad-hoc selection.
   `q` from the idle workset or `Ctrl+C` aborts; `Esc` only steps back and does nothing at the workset. During Capture, Merge, and Render,
   the visible deck animates a busy indicator; other keyboard/mouse actions are
   ignored until materialization finishes. `Ctrl+C` or OS SIGINT cancels running

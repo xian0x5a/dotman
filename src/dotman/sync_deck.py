@@ -1388,7 +1388,7 @@ class SyncDeckApp(App[bool]):
         yield WorksetTable(id="workset", cursor_type="row", zebra_stripes=True)
         # A scroll container: a bare Static cannot scroll, so overflowing details would be unreachable.
         with VerticalScroll(id="detail"):
-            yield Static(id="detail-body", markup=False)
+            yield LaidOutText(id="detail-body")
         # Review wraps instead of scrolling sideways; a Static re-wraps on resize, unlike a RichLog.
         with VerticalScroll(id="review"):
             yield ReviewBody(id="review-body")
@@ -1529,10 +1529,10 @@ class SyncDeckApp(App[bool]):
     def update_detail(self) -> None:
         row = self.deck.focused_row
         use_color = self.deck.use_color
-        detail, body = self.query_one("#detail"), self.query_one("#detail-body", Static)
+        detail, body = self.query_one("#detail"), self.query_one("#detail-body", LaidOutText)
         if row is None:
             empty = "No Target matches the filter." if self.deck.filter else "No drifted work."
-            body.update(Text.from_ansi(render_payload_section_label(empty, use_color=use_color)))
+            body.source = Text.from_ansi(render_payload_section_label(empty, use_color=use_color))
             return
         facts = [(render_sync_term(item.severity, use_color=use_color), item.display_message) for item in row_diagnostics(row)]
         if isinstance(row, AdditionalRow):
@@ -1551,7 +1551,7 @@ class SyncDeckApp(App[bool]):
             # A newly focused row starts from its identity, not the old scroll offset.
             self._detail_row_id = row.row_id
             detail.scroll_home(animate=False)
-        body.update(detail_renderable(identity, facts))
+        body.source = detail_renderable(identity, facts)
 
     def on_data_table_row_highlighted(self, event: DataTable.RowHighlighted) -> None:
         if not self.busy and not self.deck.reviewing and not self.deck.confirming:
@@ -1565,6 +1565,8 @@ class SyncDeckApp(App[bool]):
         self.query_one("#detail").display = True
         self.query_one("#review").display = False
         self.query_one("#confirmation-page").display = False
+        # y copies any mouse selection, so none may outlive the page it was made on.
+        self.screen.clear_selection()
         self.update_workset()
         self.query_one(WorksetTable).focus()
 
@@ -1638,6 +1640,8 @@ class SyncDeckApp(App[bool]):
         self.query_one("#workset").display = False
         self.query_one("#detail").display = False
         log.display = True
+        # y copies any mouse selection, so none may outlive the page it was made on.
+        self.screen.clear_selection()
         self.clear_search()
         self.query_one(ReviewBody).document = self.deck.review_document()
         row = self.deck.focused_row
@@ -1985,14 +1989,14 @@ class SyncDeckApp(App[bool]):
         self.materialize(retry)
 
     def action_copy(self) -> None:
-        """Copy the full Target identity, or the review selection or whole review, via the terminal clipboard (OSC 52)."""
+        """Copy the mouse selection, else the full Target identity or whole review, via the terminal clipboard (OSC 52)."""
         if self.busy or self.deck.confirming or self.query_one("#resolution", OptionList).display:
             return
         self.sync_focus()
         row = self.deck.focused_row
         if row is None:
             return
-        if self.deck.reviewing and (selected := self.screen.get_selected_text()):
+        if selected := self.screen.get_selected_text():
             # Ctrl+C is Abort, so y also copies a mouse selection.
             text, subject = selected, "selection"
             self.screen.clear_selection()
