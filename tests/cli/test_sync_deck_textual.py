@@ -1171,6 +1171,87 @@ def test_copy_key_copies_mouse_selected_review_text(tmp_path, monkeypatch):
         run(interact())
 
 
+def test_copy_key_copies_mouse_selected_detail_text(tmp_path, monkeypatch):
+    engine = make_engine(tmp_path, monkeypatch, [
+        ("one", "push-only", b"repo", b"live", ""),
+    ])
+    with engine.open_sync_session(engine.resolve_sync_scope([]), preview=True) as session:
+        app = SyncDeckApp(CommandDeck(session, use_color=False))
+
+        async def interact():
+            async with app.run_test(size=(120, 40)) as pilot:
+                await pilot.pause()
+                body = app.query_one("#detail-body")
+                lines = detail_lines(app)
+                row = next(index for index, line in enumerate(lines) if line.startswith("  Live path:"))
+                start = lines[row].index(str(tmp_path))
+                selected = lines[row][start:start + 8]
+                # A drag selects through the cell it is released on.
+                last = start + len(selected) - 1
+                await pilot.mouse_down(body, offset=(start, row))
+                await pilot.hover(body, offset=(last, row))
+                await pilot.mouse_up(body, offset=(last, row))
+                await pilot.press("y")
+                assert app.clipboard == selected
+        run(interact())
+
+
+def test_stale_review_selection_is_not_copied_from_the_workset(tmp_path, monkeypatch):
+    engine = make_engine(tmp_path, monkeypatch, [
+        ("one", "push-only", b"repo", b"live", ""),
+    ])
+    with engine.open_sync_session(engine.resolve_sync_scope([]), preview=True) as session:
+        app = SyncDeckApp(CommandDeck(session, use_color=False))
+
+        async def interact():
+            async with app.run_test(size=(80, 24)) as pilot:
+                await pilot.press("enter")
+                await pilot.pause()
+                body = app.query_one("#review-body")
+                row, start = 0, body.render_line(0).text.index("main:app.one")
+                await pilot.mouse_down(body, offset=(start, row))
+                await pilot.hover(body, offset=(start + 4, row))
+                await pilot.mouse_up(body, offset=(start + 4, row))
+                await pilot.press("escape")
+                await pilot.pause()
+                await pilot.press("y")
+                assert app.clipboard == "main:app.one"
+        run(interact())
+
+
+def test_pointer_motion_over_review_text_does_not_relayout_the_review(tmp_path, monkeypatch):
+    engine = make_engine(tmp_path, monkeypatch, [
+        ("one", "push-only", b"repo", b"live", ""),
+    ])
+    renders = []
+    original = sync_deck.ReviewBody.render
+    monkeypatch.setattr(sync_deck.ReviewBody, "render", lambda self: renders.append(1) or original(self))
+    with engine.open_sync_session(engine.resolve_sync_scope([]), preview=True) as session:
+        app = SyncDeckApp(CommandDeck(session, use_color=False))
+
+        async def interact():
+            async with app.run_test(size=(80, 24)) as pilot:
+                await pilot.press("enter")
+                await pilot.pause()
+                await pilot.pause()
+                body = app.query_one("#review-body")
+                targets = [
+                    (column, y)
+                    for y, strip in enumerate(review_strips(app))
+                    for column in (0, 2, 5)
+                    if len(strip.text.rstrip()) > column + 1 and strip.text[column].strip()
+                ]
+                assert len({y for _, y in targets}) >= 3
+                settled = len(renders)
+                for column, y in targets[:8]:
+                    await pilot.hover(body, offset=(column, y))
+                    await pilot.pause()
+                await asyncio.sleep(0.2)
+                await pilot.pause()
+                assert len(renders) == settled
+        run(interact())
+
+
 def test_review_sections_open_with_full_width_titled_rules(tmp_path, monkeypatch):
     engine = make_engine(tmp_path, monkeypatch, [
         ("one", "push-only", b"repo", b"live", ""),
