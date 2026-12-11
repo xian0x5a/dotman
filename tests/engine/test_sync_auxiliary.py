@@ -206,7 +206,7 @@ sync_policy = "pull-only"
     assert log.read_text().splitlines() == ['hook']
 
 
-def test_probe_activates_each_surviving_family_with_directional_environment(tmp_path, monkeypatch):
+def test_probe_activates_each_surviving_family_with_workflow_environment(tmp_path, monkeypatch):
     log = tmp_path / 'log'
     engine = auxiliary_engine(tmp_path, monkeypatch, f'''
 [targets.check]
@@ -218,7 +218,7 @@ pre_push = "echo $DOTMAN_OPERATION >> {log}"
     with open_session(engine, preview=False) as session:
         include(session, session.view.rows[0])
         assert session.execute().result.status == 'completed'
-    assert log.read_text().splitlines() == ['pull', 'push']
+    assert log.read_text().splitlines() == ['sync', 'sync']
 
 
 @pytest.mark.parametrize('first_is_probe', [False, True])
