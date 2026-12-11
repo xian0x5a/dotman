@@ -712,13 +712,14 @@ class ProposalSession:
                 for item, target in resolved_inputs[0].values():
                     selected_inputs[item.selection.identity].target_metadata.append(target)
                 publication_metadata = retain_directional_hooks(prepare_publication(
-                    tuple(selected_inputs.values()), file_symlink_mode=context.config.file_symlink_mode,
+                    tuple(selected_inputs.values()), workflow=cls.operation,
+                    file_symlink_mode=context.config.file_symlink_mode,
                     dir_symlink_mode=context.config.dir_symlink_mode,
                 ), observed.hook_scopes["push"])
                 # Guards gate automatic flow, not deliberate Editor repository
                 # writes. Freeze all destination-stage hooks; execution activates
                 # them only for actual Primary writes or admitted auxiliary work.
-                repository_metadata = prepare_repository_apply(tuple(selected_inputs.values()))
+                repository_metadata = prepare_repository_apply(tuple(selected_inputs.values()), workflow=cls.operation)
                 auxiliary = plan_auxiliary(
                     resolved_inputs[0], observed.directional,
                     {"pull": retain_directional_hooks(repository_metadata, observed.hook_scopes["pull"]),

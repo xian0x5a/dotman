@@ -590,10 +590,14 @@ def plan_hooks(
     *,
     selection: ResolvedPackageSelection,
     operation: str,
+    workflow: str,
     inferred_os: str,
     target_plans: list[Any],
     declaration_package_ids: set[str] | None = None,
 ) -> dict[str, list[HookPlan]]:
+    # ``operation`` is the direction that picks hook names; ``workflow`` is the
+    # invoking command exposed as DOTMAN_OPERATION. Target hooks inherit it
+    # from their target plan's command env.
     hook_names = HOOK_NAMES_BY_OPERATION.get(operation, VALID_HOOK_NAMES)
     hooks: dict[str, list[HookPlan]] = defaultdict(list)
     targets_by_owner = {
@@ -607,7 +611,7 @@ def plan_hooks(
             repo=repo,
             package=package,
             selection=selection,
-            operation=operation,
+            operation=workflow,
             inferred_os=inferred_os,
             context=context,
         )
@@ -664,10 +668,11 @@ def plan_repo_hooks(
     repo: Repository,
     *,
     operation: str,
+    workflow: str,
 ) -> dict[str, list[HookPlan]]:
     hook_names = HOOK_NAMES_BY_OPERATION.get(operation, VALID_HOOK_NAMES)
     context = {"vars": repo.local_vars, "repo_name": repo.config.name, "operation": operation}
-    env = build_repo_hook_env(repo=repo, operation=operation, context=context)
+    env = build_repo_hook_env(repo=repo, operation=workflow, context=context)
     hooks: dict[str, list[HookPlan]] = defaultdict(list)
     for hook_name in hook_names:
         if hook_name.startswith("guard_"):

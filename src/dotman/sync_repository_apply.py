@@ -30,7 +30,7 @@ class RepositoryApplyUnit:
 
 
 def prepare_repository_apply(
-    inputs: Sequence[PackagePlanningInput],
+    inputs: Sequence[PackagePlanningInput], *, workflow: str,
 ) -> PublicationMetadata:
     """Freeze only execution metadata and hooks at session open, never payloads."""
     packages = []
@@ -43,14 +43,13 @@ def prepare_repository_apply(
                 repo_path=target.repo_path, live_path=target.live_path,
                 action="noop", target_kind="probe" if target.probe_command is not None else "file", projection_kind="raw",
                 command_cwd=target.command_cwd,
-                # One static target may supply metadata to both Sync stages.
-                command_env={**target.command_env, "DOTMAN_OPERATION": "pull"},
+                command_env={**target.command_env, "DOTMAN_OPERATION": workflow},
             )
             for target in item.target_metadata
         ]
         hooks = plan_hooks(
             item.repo, context.resolved_packages, context.context,
-            selection=item.selection, operation="pull", inferred_os=context.inferred_os,
+            selection=item.selection, operation="pull", workflow=workflow, inferred_os=context.inferred_os,
             target_plans=targets,
             declaration_package_ids={item.selection.identity.package_id},
         )
@@ -62,7 +61,7 @@ def prepare_repository_apply(
         ))
         if item.repo.config.name not in repos:
             repos[item.repo.config.name] = tuple(
-                hook for hooks in plan_repo_hooks(item.repo, operation="pull").values()
+                hook for hooks in plan_repo_hooks(item.repo, operation="pull", workflow=workflow).values()
                 for hook in hooks
             )
     return PublicationMetadata(tuple(packages), tuple(repos.items()))

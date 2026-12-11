@@ -179,6 +179,7 @@ def _evaluate_repo_guards(
     *,
     command_runtime: CommandRuntime,
     operation: str,
+    workflow: str,
     run_noop: bool,
 ) -> tuple[list["PackagePlanningInput"], tuple[GuardSkip, ...]]:
     inputs_by_repo: dict[str, list["PackagePlanningInput"]] = defaultdict(list)
@@ -203,7 +204,7 @@ def _evaluate_repo_guards(
             guard_spec=guard_spec,
             guard_name=guard_name,
             context=context,
-            env=build_repo_hook_env(repo=repo, operation=operation, context=context),
+            env=build_repo_hook_env(repo=repo, operation=workflow, context=context),
             scope_kind="repo",
             repo_name=repo_name,
         )
@@ -219,6 +220,7 @@ def _evaluate_package_guards(
     *,
     command_runtime: CommandRuntime,
     operation: str,
+    workflow: str,
     run_noop: bool,
 ) -> tuple[list["PackagePlanningInput"], tuple[GuardSkip, ...]]:
     admitted_inputs: list["PackagePlanningInput"] = []
@@ -248,7 +250,7 @@ def _evaluate_package_guards(
             repo=planning_input.repo,
             package=package,
             selection=planning_input.selection,
-            operation=operation,
+            operation=workflow,
             inferred_os=planning_input.package_context.inferred_os,
             context=planning_input.package_context.context,
         )
@@ -384,14 +386,19 @@ def evaluate_directional_guards(
     *,
     command_runtime: CommandRuntime,
     run_noop: bool,
+    workflow: str,
 ) -> dict[str, DirectionalEligibility]:
-    """Narrow both families scope-first, never granting an absent capability."""
+    """Narrow both families scope-first, never granting an absent capability.
+
+    Target and path-rule Guards read the invoking workflow from target metadata;
+    repo and package Guards build their env here and take it from ``workflow``.
+    """
     survivors = dict(directional)
     scopes = {direction: set() for direction in directional}
     skips = {direction: [] for direction in directional}
     for evaluate in (_evaluate_repo_guards, _evaluate_package_guards, _evaluate_target_guards):
         for direction, inputs in survivors.items():
-            kwargs = {} if evaluate is _evaluate_target_guards else {"run_noop": run_noop}
+            kwargs = {} if evaluate is _evaluate_target_guards else {"run_noop": run_noop, "workflow": workflow}
             survivors[direction], scope_skips = evaluate(
                 inputs, command_runtime=command_runtime, operation=direction, **kwargs,
             )

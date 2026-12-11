@@ -110,7 +110,7 @@ def test_prepare_freezes_pull_hooks_without_guards(tmp_path, monkeypatch):
          '[targets.first.hooks]\npre_pull = "true"\npost_pull = "true"\npre_push = "false"'),
     ])
     session = open_session(engine)
-    metadata = apply.prepare_repository_apply(captured)
+    metadata = apply.prepare_repository_apply(captured, workflow="sync")
     session.abort()
     assert metadata.packages[0].operation == "pull"
     hooks = [hook for values in metadata.packages[0].hooks.values() for hook in values]

@@ -335,6 +335,7 @@ def describe_tracked_package_entry(
             context.context,
             selection=selection,
             operation="push",
+            workflow="push",
             inferred_os=context.inferred_os,
             target_plans=[],
         )
