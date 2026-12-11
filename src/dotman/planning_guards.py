@@ -198,7 +198,7 @@ def _evaluate_repo_guards(
         if guard_spec is None or not guard_spec.commands:
             admitted_inputs.extend(repo_inputs)
             continue
-        context = {"vars": repo.local_vars, "repo_name": repo_name, "operation": operation}
+        context = {"vars": repo.local_vars, "repo_name": repo_name, "operation": workflow}
         skip = _run_planning_guard(
             command_runtime=command_runtime,
             guard_spec=guard_spec,

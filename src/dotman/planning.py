@@ -671,7 +671,7 @@ def plan_repo_hooks(
     workflow: str,
 ) -> dict[str, list[HookPlan]]:
     hook_names = HOOK_NAMES_BY_OPERATION.get(operation, VALID_HOOK_NAMES)
-    context = {"vars": repo.local_vars, "repo_name": repo.config.name, "operation": operation}
+    context = {"vars": repo.local_vars, "repo_name": repo.config.name, "operation": workflow}
     env = build_repo_hook_env(repo=repo, operation=workflow, context=context)
     hooks: dict[str, list[HookPlan]] = defaultdict(list)
     for hook_name in hook_names:
