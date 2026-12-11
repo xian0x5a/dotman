@@ -16,6 +16,7 @@ import time
 from rich.console import Group, RenderableType
 from rich.padding import Padding
 from rich.rule import Rule
+from rich.segment import Segment
 from rich.style import Style
 from rich.spinner import Spinner
 from rich.table import Table
@@ -24,9 +25,12 @@ from rich.text import Text
 from textual import events
 from textual.app import App, ComposeResult, SuspendNotSupported
 from textual.binding import Binding
+from textual.cache import LRUCache
 from textual.containers import Horizontal, Vertical, VerticalScroll
 from textual.errors import NoWidget
+from textual.geometry import Size
 from textual.reactive import reactive
+from textual.selection import Selection
 from textual.widget import Widget
 from textual.widgets import DataTable, Input, OptionList, Static
 from textual.widgets.option_list import Option
@@ -933,44 +937,137 @@ def elide_middle(label: Text, width: int) -> Text:
     return Text.assemble(label[:head], "…", label[len(label) - (kept - head):])
 
 
-class ReviewBody(Widget):
-    """Review text laid out at the current width, then shown as plain styled lines.
+class LaidOutText(Widget):
+    """A Rich renderable laid out at the widget's width, then shown as plain styled lines.
 
     Textual selects individual characters only in text content; a Rich table
     (which provides the hanging indents) would select only as a whole block.
     """
 
-    DEFAULT_CSS = "ReviewBody { height: auto; }"
-    document: reactive[ReviewDocument | None] = reactive(None, layout=True)
-    search: reactive[str] = reactive("", layout=True)
-    # Rows where change blocks start, as laid out at the current width.
-    change_rows: tuple[int, ...] = ()
-    # Row where each search match starts, in match order.
-    match_rows: tuple[int, ...] = ()
+    DEFAULT_CSS = "LaidOutText { height: auto; }"
+    # Textual tags every rendered segment with its own selection offset, which gives
+    # each segment a distinct link id. With auto links on, every pointer move across
+    # the text would re-render the whole widget, stalling frames on a long review.
+    # Nothing here is a link.
+    auto_links = reactive(False)
+    source: reactive[RenderableType | None] = reactive(None, layout=True)
+
+    def __init__(self, *args, **kwargs) -> None:
+        super().__init__(*args, **kwargs)
+        # Arranging measures the height at the width being arranged, then rendering
+        # needs the same lines. Two widths cover a scrollbar appearing or leaving.
+        self._layouts: LRUCache[int, list[tuple[list[Segment], Text]]] = LRUCache(maxsize=2)
+
+    def watch_source(self) -> None:
+        self.replace_text()
+
+    def replace_text(self) -> None:
+        self._layouts.clear()
+        # A selection belongs to the text it was made in, not to whatever replaces it.
+        if self.is_attached and self in self.screen.selections:
+            self.screen.clear_selection()
+
+    def selected_text(self) -> str:
+        """The part of this text the mouse selected, or "" when there is none."""
+        selection = self.screen.selections.get(self)
+        # Like Textual's own copy, drop trailing newlines: a drag over line ends and
+        # blank rows highlights nothing, and must not copy a bare newline.
+        return "" if selection is None else self.get_selection(selection)[0].rstrip("\n")
+
+    def get_selection(self, selection: Selection) -> tuple[str, str]:
+        # A selection holds line and column offsets into lines laid out at some width.
+        # A re-wrap, or new text arriving mid-drag, can leave them past the last line,
+        # where Textual's extract raises IndexError or disagrees with the highlight.
+        # Clamp them the way the highlight does, so y copies exactly what is shown.
+        text = "\n".join(line.plain for _, line in self.laid_out_lines(self.content_size.width))
+        last_row = len(text.splitlines()) - 1
+        start, end = selection
+        if start is not None and start.y > last_row:
+            return "", "\n"
+        if end is not None and end.y > last_row:
+            end = None
+        return Selection(start, end).extract(text), "\n"
+
+    def renderable(self) -> RenderableType | None:
+        return self.source
+
+    def laid_out_lines(self, width: int) -> list[tuple[list[Segment], Text]]:
+        """Each line of the renderable at the width: its segments, and the text shown."""
+        width = max(width, 1)
+        lines = self._layouts.get(width)
+        if lines is None:
+            lines = []
+            if (renderable := self.renderable()) is not None:
+                console = self.app.console
+                options = console.options.update_width(width)
+                for segments in console.render_lines(renderable, options, pad=False):
+                    line = Text.assemble(*((segment.text, segment.style) for segment in segments))
+                    # Strip grid padding so copied text has no trailing blanks.
+                    line.rstrip()
+                    lines.append((segments, line))
+            self._layouts[width] = lines
+        return lines
+
+    def get_content_height(self, container: Size, viewport: Size, width: int) -> int:
+        # Textual's default re-wraps the last rendered text, laid out at the old width
+        # and without the hanging indents of the new one, so it misjudges a resize.
+        return len(self.laid_out_lines(width))
 
     def render(self) -> Text:
-        change_rows = []
-        match_rows: dict[int, int] = {}
-        self.change_rows = self.match_rows = ()
-        if self.document is None:
-            return Text()
-        console = self.app.console
-        options = console.options.update_width(max(self.content_size.width, 1))
-        lines = []
-        for segments in console.render_lines(self.document.renderable(self.search), options, pad=False):
-            metas = [segment.style.meta for segment in segments if segment.style]
-            if any(meta.get(REVIEW_CHANGE_KEY) for meta in metas):
-                change_rows.append(len(lines))
-            for meta in metas:
-                if REVIEW_MATCH_KEY in meta:
-                    match_rows.setdefault(meta[REVIEW_MATCH_KEY], len(lines))
-            line = Text.assemble(*((segment.text, segment.style) for segment in segments))
-            # Strip grid padding so copied text has no trailing blanks.
-            line.rstrip()
-            lines.append(line)
-        self.change_rows = tuple(change_rows)
-        self.match_rows = tuple(row for _, row in sorted(match_rows.items()))
-        return Text("\n").join(lines)
+        return Text("\n").join(line for _, line in self.laid_out_lines(self.content_size.width))
+
+
+class ReviewBody(LaidOutText):
+    """The review document, noting the rows its change blocks and search matches land on."""
+
+    document: reactive[ReviewDocument | None] = reactive(None, layout=True)
+    search: reactive[str] = reactive("", layout=True)
+
+    def __init__(self, *args, **kwargs) -> None:
+        super().__init__(*args, **kwargs)
+        # The landmarks below and the laid-out lines they were read from.
+        self._landmarks: tuple[tuple[int, ...], tuple[int, ...]] = ((), ())
+        self._landmarks_lines: list[tuple[list[Segment], Text]] | None = None
+
+    @property
+    def change_rows(self) -> tuple[int, ...]:
+        """Rows where change blocks start, as laid out at the current width."""
+        return self._read_landmarks()[0]
+
+    @property
+    def match_rows(self) -> tuple[int, ...]:
+        """Row where each search match starts, in match order."""
+        return self._read_landmarks()[1]
+
+    def _read_landmarks(self) -> tuple[tuple[int, ...], tuple[int, ...]]:
+        # Read from the layout, not noted in render(): arranging lays text out without
+        # rendering it, so a new document or search can be read before it is painted.
+        if not self.content_size.width:
+            # A hidden review has no layout; laying one out at width 1 would be wasted.
+            return (), ()
+        lines = self.laid_out_lines(self.content_size.width)
+        if self._landmarks_lines is not lines:
+            change_rows = []
+            match_rows: dict[int, int] = {}
+            for row, (segments, _) in enumerate(lines):
+                metas = [segment.style.meta for segment in segments if segment.style]
+                if any(meta.get(REVIEW_CHANGE_KEY) for meta in metas):
+                    change_rows.append(row)
+                for meta in metas:
+                    if REVIEW_MATCH_KEY in meta:
+                        match_rows.setdefault(meta[REVIEW_MATCH_KEY], row)
+            self._landmarks = (tuple(change_rows), tuple(row for _, row in sorted(match_rows.items())))
+            self._landmarks_lines = lines
+        return self._landmarks
+
+    def watch_document(self) -> None:
+        self.replace_text()
+
+    def watch_search(self) -> None:
+        self.replace_text()
+
+    def renderable(self) -> RenderableType | None:
+        return None if self.document is None else self.document.renderable(self.search)
 
 
 class CommitList(OptionList):
@@ -1099,7 +1196,9 @@ class SyncDeckApp(App[bool]):
     #detail { height: auto; max-height: 35%; border: round $foreground 30%; padding: 0 1; overflow-y: auto; }
     #detail:focus { border: round $accent; }
     #resolution { height: auto; max-height: 5; border: round $accent; margin: 0 1; }
-    #review { height: 1fr; overflow-x: hidden; }
+    /* A stable gutter keeps the width fixed when the scrollbar appears, so a long
+       review is laid out once on open instead of again one cell narrower. */
+    #review { height: 1fr; overflow-x: hidden; scrollbar-gutter: stable; }
     /* Grid, not vertical: the 1fr row caps the commit list at the space left
        under the summary (max-height: 1fr has no effect in a vertical layout). */
     #confirmation-page { height: 1fr; layout: grid; grid-size: 1; grid-rows: auto 1fr; }
@@ -1367,7 +1466,7 @@ class SyncDeckApp(App[bool]):
         yield WorksetTable(id="workset", cursor_type="row", zebra_stripes=True)
         # A scroll container: a bare Static cannot scroll, so overflowing details would be unreachable.
         with VerticalScroll(id="detail"):
-            yield Static(id="detail-body", markup=False)
+            yield LaidOutText(id="detail-body")
         # Review wraps instead of scrolling sideways; a Static re-wraps on resize, unlike a RichLog.
         with VerticalScroll(id="review"):
             yield ReviewBody(id="review-body")
@@ -1508,10 +1607,10 @@ class SyncDeckApp(App[bool]):
     def update_detail(self) -> None:
         row = self.deck.focused_row
         use_color = self.deck.use_color
-        detail, body = self.query_one("#detail"), self.query_one("#detail-body", Static)
+        detail, body = self.query_one("#detail"), self.query_one("#detail-body", LaidOutText)
         if row is None:
             empty = "No Target matches the filter." if self.deck.filter else "No drifted work."
-            body.update(Text.from_ansi(render_payload_section_label(empty, use_color=use_color)))
+            body.source = Text.from_ansi(render_payload_section_label(empty, use_color=use_color))
             return
         facts = [(render_sync_term(item.severity, use_color=use_color), item.display_message) for item in row_diagnostics(row)]
         if isinstance(row, AdditionalRow):
@@ -1530,7 +1629,7 @@ class SyncDeckApp(App[bool]):
             # A newly focused row starts from its identity, not the old scroll offset.
             self._detail_row_id = row.row_id
             detail.scroll_home(animate=False)
-        body.update(detail_renderable(identity, facts))
+        body.source = detail_renderable(identity, facts)
 
     def on_data_table_row_highlighted(self, event: DataTable.RowHighlighted) -> None:
         if not self.busy and not self.deck.reviewing and not self.deck.confirming:
@@ -1544,6 +1643,8 @@ class SyncDeckApp(App[bool]):
         self.query_one("#detail").display = True
         self.query_one("#review").display = False
         self.query_one("#confirmation-page").display = False
+        # y copies any mouse selection, so none may outlive the page it was made on.
+        self.screen.clear_selection()
         self.update_workset()
         self.query_one(WorksetTable).focus()
 
@@ -1617,6 +1718,8 @@ class SyncDeckApp(App[bool]):
         self.query_one("#workset").display = False
         self.query_one("#detail").display = False
         log.display = True
+        # y copies any mouse selection, so none may outlive the page it was made on.
+        self.screen.clear_selection()
         self.clear_search()
         self.query_one(ReviewBody).document = self.deck.review_document()
         row = self.deck.focused_row
@@ -1964,14 +2067,16 @@ class SyncDeckApp(App[bool]):
         self.materialize(retry)
 
     def action_copy(self) -> None:
-        """Copy the full Target identity, or the review selection or whole review, via the terminal clipboard (OSC 52)."""
+        """Copy the detail or review selection, else the full Target identity or whole review, via the terminal clipboard (OSC 52)."""
         if self.busy or self.deck.confirming or self.query_one("#resolution", OptionList).display:
             return
         self.sync_focus()
         row = self.deck.focused_row
         if row is None:
             return
-        if self.deck.reviewing and (selected := self.screen.get_selected_text()):
+        # Only the page's own text counts; a drag over the title or hints selects chrome.
+        body = self.query_one("#review-body" if self.deck.reviewing else "#detail-body", LaidOutText)
+        if selected := body.selected_text():
             # Ctrl+C is Abort, so y also copies a mouse selection.
             text, subject = selected, "selection"
             self.screen.clear_selection()

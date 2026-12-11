@@ -4,12 +4,15 @@ import asyncio
 import unicodedata
 
 import pytest
+from rich.text import Text
 from textual import events
+from textual.geometry import Offset
+from textual.selection import Selection
 
 from textual.widgets import DataTable, Static
 
 from dotman import sync_deck, sync_observation
-from dotman.sync_deck import CommandDeck, SyncDeckApp, WorksetTable
+from dotman.sync_deck import CommandDeck, ReviewBody, SyncDeckApp, WorksetTable
 from dotman.sync_path_policy import SyncPathError
 
 SPINNER_FRAMES = "⠋⠙⠹⠸⠼⠴⠦⠧⠇⠏"
@@ -1171,6 +1174,87 @@ def test_copy_key_copies_mouse_selected_review_text(tmp_path, monkeypatch):
         run(interact())
 
 
+def test_copy_key_copies_mouse_selected_detail_text(tmp_path, monkeypatch):
+    engine = make_engine(tmp_path, monkeypatch, [
+        ("one", "push-only", b"repo", b"live", ""),
+    ])
+    with engine.open_sync_session(engine.resolve_sync_scope([]), preview=True) as session:
+        app = SyncDeckApp(CommandDeck(session, use_color=False))
+
+        async def interact():
+            async with app.run_test(size=(120, 40)) as pilot:
+                await pilot.pause()
+                body = app.query_one("#detail-body")
+                lines = detail_lines(app)
+                row = next(index for index, line in enumerate(lines) if line.startswith("  Live path:"))
+                start = lines[row].index(str(tmp_path))
+                selected = lines[row][start:start + 8]
+                # A drag selects through the cell it is released on.
+                last = start + len(selected) - 1
+                await pilot.mouse_down(body, offset=(start, row))
+                await pilot.hover(body, offset=(last, row))
+                await pilot.mouse_up(body, offset=(last, row))
+                await pilot.press("y")
+                assert app.clipboard == selected
+        run(interact())
+
+
+def test_stale_review_selection_is_not_copied_from_the_workset(tmp_path, monkeypatch):
+    engine = make_engine(tmp_path, monkeypatch, [
+        ("one", "push-only", b"repo", b"live", ""),
+    ])
+    with engine.open_sync_session(engine.resolve_sync_scope([]), preview=True) as session:
+        app = SyncDeckApp(CommandDeck(session, use_color=False))
+
+        async def interact():
+            async with app.run_test(size=(80, 24)) as pilot:
+                await pilot.press("enter")
+                await pilot.pause()
+                body = app.query_one("#review-body")
+                row, start = 0, body.render_line(0).text.index("main:app.one")
+                await pilot.mouse_down(body, offset=(start, row))
+                await pilot.hover(body, offset=(start + 4, row))
+                await pilot.mouse_up(body, offset=(start + 4, row))
+                await pilot.press("escape")
+                await pilot.pause()
+                await pilot.press("y")
+                assert app.clipboard == "main:app.one"
+        run(interact())
+
+
+def test_pointer_motion_over_review_text_does_not_relayout_the_review(tmp_path, monkeypatch):
+    engine = make_engine(tmp_path, monkeypatch, [
+        ("one", "push-only", b"repo", b"live", ""),
+    ])
+    renders = []
+    original = sync_deck.ReviewBody.render
+    monkeypatch.setattr(sync_deck.ReviewBody, "render", lambda self: renders.append(1) or original(self))
+    with engine.open_sync_session(engine.resolve_sync_scope([]), preview=True) as session:
+        app = SyncDeckApp(CommandDeck(session, use_color=False))
+
+        async def interact():
+            async with app.run_test(size=(80, 24)) as pilot:
+                await pilot.press("enter")
+                await pilot.pause()
+                await pilot.pause()
+                body = app.query_one("#review-body")
+                targets = [
+                    (column, y)
+                    for y, strip in enumerate(review_strips(app))
+                    for column in (0, 2, 5)
+                    if len(strip.text.rstrip()) > column + 1 and strip.text[column].strip()
+                ]
+                assert len({y for _, y in targets}) >= 3
+                settled = len(renders)
+                for column, y in targets[:8]:
+                    await pilot.hover(body, offset=(column, y))
+                    await pilot.pause()
+                await asyncio.sleep(0.2)
+                await pilot.pause()
+                assert len(renders) == settled
+        run(interact())
+
+
 def test_review_sections_open_with_full_width_titled_rules(tmp_path, monkeypatch):
     engine = make_engine(tmp_path, monkeypatch, [
         ("one", "push-only", b"repo", b"live", ""),
@@ -1924,4 +2008,154 @@ def test_merge_conflict_excerpt_styles_crlf_sides_like_lf(tmp_path, monkeypatch)
                 styles = {segment.text.strip(): segment.style for strip in review_strips(app) for segment in strip}
                 assert styles[separator].bold and styles[separator].color.number == 4, block  # ANSI blue
                 assert styles[capture_side].color.number == 4, block
+        run(interact())
+
+
+async def drag_select(pilot, body, row, start, last):
+    """Drag-select one row of `body`; the release cell is included in the selection."""
+    await pilot.mouse_down(body, offset=(start, row))
+    await pilot.hover(body, offset=(last, row))
+    await pilot.mouse_up(body, offset=(last, row))
+
+
+def test_detail_selection_does_not_carry_over_to_the_next_target(tmp_path, monkeypatch):
+    engine = make_engine(tmp_path, monkeypatch, [
+        ("one", "push-only", b"repo", b"live", ""),
+        ("two", "push-only", b"repo", b"live", ""),
+    ])
+    with engine.open_sync_session(engine.resolve_sync_scope([]), preview=True) as session:
+        app = SyncDeckApp(CommandDeck(session, use_color=False))
+
+        async def interact():
+            async with app.run_test(size=(120, 40)) as pilot:
+                await pilot.pause()
+                body = app.query_one("#detail-body")
+                lines = detail_lines(app)
+                row = next(i for i, line in enumerate(lines) if line.startswith("  Live path:"))
+                start = lines[row].index(str(tmp_path))
+                await drag_select(pilot, body, row, start, start + 7)
+                assert app.screen.get_selected_text()
+                # Clicking the detail focuses it, where j scrolls; Tab returns to the rows.
+                await pilot.press("tab", "j")
+                await pilot.pause()
+                assert app.deck.focused_row.row_id == "main:app.two"
+                await pilot.press("y")
+                assert app.clipboard == "main:app.two"
+        run(interact())
+
+
+def test_full_view_drops_a_review_selection(tmp_path, monkeypatch):
+    engine = make_engine(tmp_path, monkeypatch, [
+        ("one", "push-only", b"repo\n", b"live\n", ""),
+    ])
+    with engine.open_sync_session(engine.resolve_sync_scope([]), preview=True) as session:
+        app = SyncDeckApp(CommandDeck(session, use_color=False))
+
+        async def interact():
+            async with app.run_test(size=(80, 24)) as pilot:
+                await pilot.press("enter")
+                await pilot.pause()
+                body = app.query_one("#review-body")
+                start = body.render_line(0).text.index("main:app.one")
+                await drag_select(pilot, body, 0, start, start + 3)
+                await pilot.press("v")
+                await pilot.pause()
+                await pilot.press("y")
+                # With no selection, y copies the whole review document.
+                assert app.clipboard == Text.from_ansi(app.deck.review_text()).plain
+        run(interact())
+
+
+def test_detail_height_follows_its_text_when_an_already_wrapped_terminal_narrows(tmp_path, monkeypatch):
+    engine = make_engine(tmp_path, monkeypatch, [
+        ("one", "push-only", b"repo", b"live", ""),
+    ])
+    with engine.open_sync_session(engine.resolve_sync_scope([]), preview=True) as session:
+        app = SyncDeckApp(CommandDeck(session, use_color=False))
+
+        async def interact():
+            # Paths already wrap at 50 columns; narrowing further must re-measure
+            # from the source, not from text laid out at the old width.
+            async with app.run_test(size=(50, 60)) as pilot:
+                await pilot.pause()
+                await pilot.resize_terminal(26, 60)
+                await wait_until_idle(app, pilot)
+                lines = detail_lines(app)
+                assert any(line.strip().startswith("Observation:") for line in lines), lines
+                # The panel holds the text and no leftover blank rows.
+                assert lines[-1].strip(), lines
+                assert app.query_one("#detail").virtual_size.height == len(lines)
+        run(interact())
+
+
+def test_full_view_search_without_matches_does_not_step_to_a_stale_match_before_the_review_is_arranged(tmp_path, monkeypatch):
+    repo, live = search_repo_and_live()
+    engine = make_engine(tmp_path, monkeypatch, [("one", "push-only", repo, live, "")])
+    with engine.open_sync_session(engine.resolve_sync_scope([]), preview=True) as session:
+        app = SyncDeckApp(CommandDeck(session, use_color=False))
+
+        async def interact():
+            async with app.run_test(size=(80, 24)) as pilot:
+                await pilot.press("enter", "v")
+                await pilot.pause()
+                await pilot.press("slash", "v", "i", "e", "w", "minus", "7", "enter")
+                await pilot.pause()
+                assert "/view-7 1/10" in help_text(app)
+                assert "view-70" in visible_review_text(app)
+                await pilot.press("home")
+                await pilot.pause()
+                assert "view-70" not in visible_review_text(app)
+                # A key can land between the search changing and Textual arranging the review.
+                body = app.query_one(ReviewBody)
+                assert body.match_rows
+                before = app.query_one("#review").scroll_y
+                body.search = "zzz"
+                app.action_step(1)
+                await pilot.pause()
+                assert app.query_one("#review").scroll_y == before
+        run(interact())
+
+
+def test_copy_key_ignores_a_selection_in_the_title(tmp_path, monkeypatch):
+    engine = make_engine(tmp_path, monkeypatch, [
+        ("one", "push-only", b"repo", b"live", ""),
+    ])
+    with engine.open_sync_session(engine.resolve_sync_scope([]), preview=True) as session:
+        app = SyncDeckApp(CommandDeck(session, use_color=False))
+
+        async def interact():
+            async with app.run_test(size=(120, 40)) as pilot:
+                await pilot.pause()
+                title = app.query_one("#title")
+                await drag_select(pilot, title, 0, 0, 3)
+                assert app.screen.get_selected_text()
+                await pilot.press("y")
+                assert app.clipboard == "main:app.one"
+        run(interact())
+
+
+@pytest.mark.parametrize("start_on_a_line", [False, True], ids=["start-past-the-last-line", "end-past-the-last-line"])
+def test_copy_key_copies_what_textual_highlights_for_stale_detail_offsets(tmp_path, monkeypatch, start_on_a_line):
+    """A drag or a queued y can race a resize, leaving offsets that no longer fit the lines."""
+    engine = make_engine(tmp_path, monkeypatch, [("one", "push-only", b"repo", b"live", "")])
+    with engine.open_sync_session(engine.resolve_sync_scope([]), preview=True) as session:
+        app = SyncDeckApp(CommandDeck(session, use_color=False))
+
+        async def interact():
+            async with app.run_test(size=(120, 40)) as pilot:
+                await pilot.pause()
+                body = app.query_one("#detail-body")
+                lines = detail_lines(app)
+                if start_on_a_line:
+                    row = next(i for i, line in enumerate(lines) if line.startswith("  Live path:"))
+                    # The end column is small, so a slice cut at it differs from the highlight to the end.
+                    app.screen.selections = {body: Selection(Offset(2, row), Offset(3, len(lines) + 5))}
+                    # Textual highlights from the start offset through the end of the text.
+                    expected = "\n".join([lines[row][2:], *lines[row + 1:]]).rstrip()
+                else:
+                    app.screen.selections = {body: Selection(Offset(2, len(lines)), Offset(5, len(lines) + 2))}
+                    # Nothing is highlighted, so y copies as it does with no selection.
+                    expected = "main:app.one"
+                await pilot.press("y")
+                assert app.clipboard == expected
         run(interact())
