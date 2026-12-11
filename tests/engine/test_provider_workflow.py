@@ -95,8 +95,14 @@ def _logging_hooks(log, scope):
     )
 
 
-@pytest.mark.parametrize("operation", ["push", "pull", "sync"])
-def test_guards_and_hooks_at_every_scope_see_workflow(tmp_path, monkeypatch, operation):
+# Sync evaluates Guards of both directions, then runs the hooks of the direction each resolution takes.
+@pytest.mark.parametrize("operation,intent,ran", [
+    ("push", None, {"guard_push", "pre_push", "post_push"}),
+    ("pull", None, {"guard_pull", "pre_pull", "post_pull"}),
+    ("sync", "use-live", {"guard_push", "guard_pull", "pre_pull", "post_pull"}),
+    ("sync", "use-repository", {"guard_push", "guard_pull", "pre_push", "post_push"}),
+])
+def test_guards_and_hooks_at_every_scope_see_workflow(tmp_path, monkeypatch, operation, intent, ran):
     log = tmp_path / "hooks.log"
     target_hooks = _logging_hooks(log, "target")
     engine = make_engine(tmp_path, monkeypatch, [(
@@ -107,15 +113,12 @@ def test_guards_and_hooks_at_every_scope_see_workflow(tmp_path, monkeypatch, ope
     (tmp_path / "repo/repo.toml").write_text("[hooks]\n" + _logging_hooks(log, "repo"))
     engine = DotmanEngine.from_config_path(engine.config.config_path)
     with getattr(engine, f"open_{operation}_session")(engine.resolve_sync_scope()) as session:
-        if operation == "sync":
-            send(session, SetResolutionIntent, session.view.rows[0].row_id, "use-live")
+        if intent:
+            send(session, SetResolutionIntent, session.view.rows[0].row_id, intent)
         send(session, SetApproval, session.view.rows[0].row_id, True)
         assert session.execute().result.status == "completed"
-    entries = [line.split() for line in log.read_text().splitlines()]
-    assert {scope for scope, hook, _ in entries if hook.startswith("guard")} == {"repo", "package", "target"}
-    assert {scope for scope, hook, _ in entries if not hook.startswith("guard")} == {"repo", "package", "target"}
-    assert {hook.split("_")[0] for _, hook, _ in entries} == {"guard", "pre", "post"}
-    assert {seen for _, _, seen in entries} == {operation}
+    entries = {tuple(line.split()) for line in log.read_text().splitlines()}
+    assert entries == {(scope, hook, operation) for scope in ("repo", "package", "target") for hook in ran}
 
 
 @pytest.mark.parametrize("operation", ["push", "pull", "sync"])
