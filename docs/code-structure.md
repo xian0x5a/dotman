@@ -346,9 +346,10 @@ Projection providers read the Primary and live endpoints at their real paths,
 so commands can depend on neighbouring files; the session freezes their output. Only a repository Proposal, which
 has no file on disk, and a protected input are staged as private copies; custom
 commands retain configured dependency access and cwd.
-Session input metadata carries the invoking workflow into every provider,
-including Probe and transactional Editor. Directional Guard/hook metadata stays
-separate so provider identity cannot change which directional family executes.
+Session input metadata carries the invoking workflow into every command env,
+including Probe, transactional Editor, Guards and hooks. Direction comes from
+hook names and the directional candidate lists, never from that env, so the
+workflow cannot change which directional family executes.
 Jinja renders frozen Primary bytes through the shared template renderer.
 The public view exposes no staging paths, mutable configuration dictionaries,
 store handles or execution steps.

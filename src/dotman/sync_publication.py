@@ -63,7 +63,8 @@ class PublicationResult:
 
 
 def prepare_publication(
-    inputs: Sequence[PackagePlanningInput], *, file_symlink_mode: str = "prompt", dir_symlink_mode: str = "fail",
+    inputs: Sequence[PackagePlanningInput], *, workflow: str,
+    file_symlink_mode: str = "prompt", dir_symlink_mode: str = "fail",
 ) -> PublicationMetadata:
     """Freeze only execution metadata and hooks at session open, never payloads."""
     packages = []
@@ -76,15 +77,14 @@ def prepare_publication(
                 repo_path=target.repo_path, live_path=target.live_path,
                 action="noop", target_kind="probe" if target.probe_command is not None else target.target.target_type, chmod=target.chmod, projection_kind="raw",
                 command_cwd=target.command_cwd,
-                # One static target may supply metadata to both Sync stages.
-                command_env={**target.command_env, "DOTMAN_OPERATION": "push"},
+                command_env={**target.command_env, "DOTMAN_OPERATION": workflow},
                 file_symlink_mode=file_symlink_mode, dir_symlink_mode=dir_symlink_mode,
             )
             for target in item.target_metadata
         ]
         hooks = plan_hooks(
             item.repo, context.resolved_packages, context.context,
-            selection=item.selection, operation="push", inferred_os=context.inferred_os,
+            selection=item.selection, operation="push", workflow=workflow, inferred_os=context.inferred_os,
             target_plans=targets,
             declaration_package_ids={item.selection.identity.package_id},
         )
@@ -96,7 +96,7 @@ def prepare_publication(
         ))
         if item.repo.config.name not in repos:
             repos[item.repo.config.name] = tuple(
-                hook for hooks in plan_repo_hooks(item.repo, operation="push").values()
+                hook for hooks in plan_repo_hooks(item.repo, operation="push", workflow=workflow).values()
                 for hook in hooks
             )
     return PublicationMetadata(tuple(packages), tuple(repos.items()))

@@ -542,10 +542,13 @@ exit 0
 
 ## Hooks And Commands
 
-- Render, Capture, comparison, Probe and Editor command environments use
-  `DOTMAN_OPERATION` for the invoking workflow: `push`, `pull` or `sync`.
-  Guard and pre/post hook environments instead use their directional family,
-  `push` or `pull`, including during Sync.
+- Every command dotman runs for a scope (Render, Capture, comparison, Probe,
+  Editor, Guards and pre/post hooks) gets `DOTMAN_OPERATION` set to the
+  invoking workflow: `push`, `pull` or `sync`. A hook's name already carries
+  its direction, so during Sync `guard_push` and `pre_push` see `sync`. A Guard
+  can therefore tell a one-sided Push, which overwrites live, from Sync's
+  merge-aware push route: a backup-only package can exit `100` unless
+  `DOTMAN_OPERATION` is `sync`.
 
 - Supported hook names are `guard_push`, `pre_push`, `post_push`, `guard_pull`, `pre_pull`, and `post_pull`.
 - Choose a hook by what should happen when a host precondition (a CLI, daemon, mount or credential) is unmet. To skip, use a Guard: exit `100` removes that direction for the scope, and the first non-empty stderr line (else stdout) shows as the `Guard skipped` reason. Guard both directions to skip a `both` scope entirely. To stop the work, use `pre_push`/`pre_pull`: any non-zero exit fails it, so a `pre_*` hook either does its work or exits non-zero. Guards run only during planning and are never rerun after review, so repeat a check that can change before execution (network, mounts, credentials, a running daemon) in a package or target `pre_*` hook. A Probe's exit `100` means there is no work to do; report a missing prerequisite through a Guard instead.

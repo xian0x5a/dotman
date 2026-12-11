@@ -125,9 +125,9 @@ def test_prepare_retains_probe_and_empty_package(tmp_path, monkeypatch, prepare_
     prepare(tmp_path, monkeypatch, [("first", "both", b"repo", b"live", "")])
     item = captured[0]
     probe = replace(item.target_metadata[0], probe_command="true")
-    metadata = prepare_metadata([replace(item, target_metadata=[probe])])
+    metadata = prepare_metadata([replace(item, target_metadata=[probe])], workflow="sync")
     assert metadata.packages[0].target_plans[0].target_kind == "probe"
-    metadata = prepare_metadata([replace(item, target_metadata=[])])
+    metadata = prepare_metadata([replace(item, target_metadata=[])], workflow="sync")
     assert len(metadata.packages) == 1
     assert metadata.packages[0].target_plans == []
     assert metadata.repo_hooks[0][0] == "main"

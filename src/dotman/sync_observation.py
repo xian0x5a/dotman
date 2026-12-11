@@ -160,17 +160,17 @@ def _resolve_inputs(
         candidates = _scope_planning_inputs(scope, direction)
         narrowed = []
         for item in candidates:
+            # DOTMAN_OPERATION names the invoking workflow for every command,
+            # Guards and hooks included, not the direction that happened to
+            # supply this unit's metadata; hook names already carry direction.
             metadata = [
-                entry for entry in item.target_metadata if _identity(entry) in selected
+                replace(entry, command_env={**entry.command_env, "DOTMAN_OPERATION": operation})
+                for entry in item.target_metadata if _identity(entry) in selected
             ]
             for entry in metadata:
                 if entry.target.target_type is None and projection.rendered_target_is_directory(entry):
                     entry = replace(entry, target=replace(entry.target, target_type="directory"))
-                # Provider identity belongs to the invoking workflow, not the
-                # direction that happened to supply this unit's metadata.
-                # Keep directional candidates unchanged for Guards and hooks.
-                provider = replace(entry, command_env={**entry.command_env, "DOTMAN_OPERATION": operation})
-                inputs.setdefault(_identity(entry), (item, provider))
+                inputs.setdefault(_identity(entry), (item, entry))
             # Empty selected scopes may retain independently noop-eligible hooks.
             narrowed.append(replace(item, target_metadata=metadata))
         directional[direction] = narrowed
@@ -199,7 +199,7 @@ def _resolve_inputs(
             allowed = any(sync_policy_allows_operation(policy, operation=direction) for policy in policies)
             targets = [entry for entry in candidate.target_metadata if allowed or _identity(entry) != identity]
             if allowed and not any(_identity(entry) == identity for entry in targets):
-                targets.append(replace(metadata, command_env={**metadata.command_env, "DOTMAN_OPERATION": direction}))
+                targets.append(metadata)
             candidates[index] = replace(candidate, target_metadata=targets)
     return ordered, directional
 
@@ -460,7 +460,7 @@ def observe_scope(
     ) if read_bases else {}
     configured_directional = directional
     eligibility = evaluate_directional_guards(
-        directional, command_runtime=context.projection.command_runtime, run_noop=run_noop,
+        directional, command_runtime=context.projection.command_runtime, run_noop=run_noop, workflow=operation,
     )
     directional = {direction: value.inputs for direction, value in eligibility.items()}
     guard_skips = [(direction, skip) for direction, value in eligibility.items() for skip in value.guard_skips]
@@ -545,7 +545,7 @@ def observe_scope(
             child_admitted[direction], child_skips = evaluate_directory_path_rule_guards(
                 command_runtime=context.projection.command_runtime, path_rules=metadata.path_rules,
                 candidate_paths=candidates, operation=direction, context=item.package_context.context,
-                target_env={**metadata.command_env, "DOTMAN_OPERATION": direction},
+                target_env=metadata.command_env,
                 repo_name=identity.repo, package_id=identity.package_id,
                 bound_profile=identity.bound_profile, target_name=identity.target_name,
             )
