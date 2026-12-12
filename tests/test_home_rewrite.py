@@ -7,52 +7,29 @@ import pytest
 from dotman.rewrites.home import active_home_path, collapse_home_paths, expand_home_paths
 
 
-EXPAND_INPUT = "proxy: ~\ndir: ~/projects ~/"
-COLLAPSE_INPUT = "dir: /home/alice\nsub: /home/alice/projects /home/alice/"
+def test_collapse_replaces_exact_home_and_descendants_with_token() -> None:
+    text = "dir: /home/alice\nsub: /home/alice/projects /home/alice/"
+
+    assert collapse_home_paths(text, home="/home/alice") == (
+        "dir: __USER_HOME__\nsub: __USER_HOME__/projects __USER_HOME__/"
+    )
 
 
-# A bare `~` is YAML null, so bare forms only rewrite when explicitly opted in;
-# descendants (including a trailing `/`) always rewrite.
-@pytest.mark.parametrize(
-    ("rewrite", "text", "options", "expected"),
-    [
-        pytest.param(
-            expand_home_paths,
-            EXPAND_INPUT,
-            {},
-            "proxy: ~\ndir: /home/alice/projects /home/alice/",
-            id="expand-default",
-        ),
-        pytest.param(
-            expand_home_paths,
-            EXPAND_INPUT,
-            {"bare_tilde": True},
-            "proxy: /home/alice\ndir: /home/alice/projects /home/alice/",
-            id="expand-bare-tilde",
-        ),
-        pytest.param(
-            collapse_home_paths,
-            COLLAPSE_INPUT,
-            {},
-            "dir: /home/alice\nsub: ~/projects ~/",
-            id="collapse-default",
-        ),
-        pytest.param(
-            collapse_home_paths,
-            COLLAPSE_INPUT,
-            {"bare_tilde": True},
-            "dir: ~\nsub: ~/projects ~/",
-            id="collapse-bare-tilde",
-        ),
-    ],
-)
-def test_home_rewrites_touch_bare_home_only_with_bare_tilde(
-    rewrite: Callable[..., str],
-    text: str,
-    options: dict[str, bool],
-    expected: str,
-) -> None:
-    assert rewrite(text, home="/home/alice", **options) == expected
+def test_expand_replaces_the_token_wherever_it_appears() -> None:
+    text = "a=__USER_HOME__ b=__USER_HOME__/x c=pre__USER_HOME__post d=\"__USER_HOME__\""
+
+    assert expand_home_paths(text, home="/home/alice") == (
+        'a=/home/alice b=/home/alice/x c=pre/home/alicepost d="/home/alice"'
+    )
+
+
+def test_collapse_then_expand_restores_the_input() -> None:
+    text = "dir: /home/alice\nsub: /home/alice/projects\nother: /home/alice2 /mnt/home/alice ~/x\n"
+
+    collapsed = collapse_home_paths(text, home="/home/alice")
+
+    assert collapsed != text
+    assert expand_home_paths(collapsed, home="/home/alice") == text
 
 
 def test_active_home_path_removes_redundant_trailing_slashes() -> None:
@@ -67,38 +44,10 @@ def test_active_home_path_rejects_invalid_home_values(home: str | None) -> None:
         active_home_path(environment)
 
 
-@pytest.mark.parametrize(
-    "text",
-    [
-        "word~",
-        "é~",
-        ".~",
-        "~~",
-        "+~",
-        "-~",
-        "/~",
-        r"\~",
-        "~user",
-        "~é",
-        "~\N{COMBINING ACUTE ACCENT}",
-        "~.",
-        "~+",
-        "~-",
-        r"~\share",
-        # Child-path forms reach the attachment check in default mode too.
-        "word~/project",
-        "é~/project",
-        ".~/project",
-        "~~/project",
-        "+~/project",
-        "-~/project",
-        "https://~/project",
-        r"\~/project",
-    ],
-)
-@pytest.mark.parametrize("options", [{}, {"bare_tilde": True}], ids=["default", "bare-tilde"])
-def test_expand_home_paths_protects_attached_lookalikes(text: str, options: dict[str, bool]) -> None:
-    assert expand_home_paths(text, home="/home/alice", **options) == text
+@pytest.mark.parametrize("rewrite", [expand_home_paths, collapse_home_paths])
+@pytest.mark.parametrize("text", ["~", "~/project", "proxy: ~\ndir: ~/projects ~/", "~user", "~user/project"])
+def test_home_rewrites_leave_tilde_text_unchanged(rewrite: Callable[..., str], text: str) -> None:
+    assert rewrite(text, home="/home/alice") == text
 
 
 @pytest.mark.parametrize(
@@ -121,7 +70,6 @@ def test_expand_home_paths_protects_attached_lookalikes(text: str, options: dict
         "/home/alice+",
         "/home/alice-",
         r"/home/alice\share",
-        # Child-path forms reach the attachment check in default mode too.
         "word/home/alice/project",
         "é/home/alice/project",
         "./home/alice/project",
@@ -133,14 +81,12 @@ def test_expand_home_paths_protects_attached_lookalikes(text: str, options: dict
         "https://host/home/alice/project",
     ],
 )
-@pytest.mark.parametrize("options", [{}, {"bare_tilde": True}], ids=["default", "bare-tilde"])
-def test_collapse_home_paths_protects_attached_lookalikes(text: str, options: dict[str, bool]) -> None:
-    assert collapse_home_paths(text, home="/home/alice", **options) == text
+def test_collapse_home_paths_protects_attached_lookalikes(text: str) -> None:
+    assert collapse_home_paths(text, home="/home/alice") == text
 
 
-@pytest.mark.parametrize("options", [{}, {"bare_tilde": True}], ids=["default", "bare-tilde"])
-def test_home_rewrites_leave_environment_variable_text_unchanged(options: dict[str, bool]) -> None:
+@pytest.mark.parametrize("rewrite", [expand_home_paths, collapse_home_paths])
+def test_home_rewrites_leave_environment_variable_text_unchanged(rewrite: Callable[..., str]) -> None:
     text = "$HOME ${HOME}"
 
-    assert expand_home_paths(text, home="/home/alice", **options) == text
-    assert collapse_home_paths(text, home="/home/alice", **options) == text
+    assert rewrite(text, home="/home/alice") == text

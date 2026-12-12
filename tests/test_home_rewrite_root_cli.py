@@ -13,7 +13,7 @@ def test_root_rewrite_home_expand_reads_stdin_and_writes_stdout(
     capsysbinary,
 ) -> None:
     monkeypatch.setenv("HOME", "/home/alice")
-    monkeypatch.setattr("sys.stdin", io.TextIOWrapper(io.BytesIO(b"path = ~/project\r\n")))
+    monkeypatch.setattr("sys.stdin", io.TextIOWrapper(io.BytesIO(b"path = __USER_HOME__/project\r\n")))
 
     assert cli.main(["rewrite", "home", "expand"]) == 0
     assert capsysbinary.readouterr() == (b"path = /home/alice/project\r\n", b"")
@@ -29,7 +29,7 @@ def test_root_rewrite_home_collapse_reads_utf8_file(
     monkeypatch.setenv("HOME", "/home/alice///")
 
     assert cli.main(["rewrite", "home", "collapse", str(source)]) == 0
-    assert capsysbinary.readouterr() == ("é ~/project\n".encode(), b"")
+    assert capsysbinary.readouterr() == ("é __USER_HOME__/project\n".encode(), b"")
 
 
 def test_root_rewrite_home_accepts_explicit_stdin_operand(
@@ -37,55 +37,66 @@ def test_root_rewrite_home_accepts_explicit_stdin_operand(
     capsysbinary,
 ) -> None:
     monkeypatch.setenv("HOME", "/home/alice")
-    monkeypatch.setattr("sys.stdin", io.TextIOWrapper(io.BytesIO(b"~/project")))
+    monkeypatch.setattr("sys.stdin", io.TextIOWrapper(io.BytesIO(b"__USER_HOME__/project")))
 
     assert cli.main(["rewrite", "home", "expand", "-"]) == 0
     assert capsysbinary.readouterr().out == b"/home/alice/project"
 
 
-@pytest.mark.parametrize(
-    ("arguments", "source", "expected"),
-    [
-        pytest.param(["expand"], b"proxy: ~\n", b"proxy: ~\n", id="expand-default"),
-        pytest.param(
-            ["expand", "--bare-tilde", "-"],
-            b"proxy: ~\n",
-            b"proxy: /home/alice\n",
-            id="expand-bare-tilde",
-        ),
-        pytest.param(
-            ["collapse"],
-            b"dir: /home/alice\n",
-            b"dir: /home/alice\n",
-            id="collapse-default",
-        ),
-        pytest.param(
-            ["collapse", "-", "--bare-tilde"],
-            b"dir: /home/alice\n",
-            b"dir: ~\n",
-            id="collapse-bare-tilde",
-        ),
-    ],
-)
-def test_root_rewrite_home_bare_tilde_flag_opts_into_bare_home_rewrites(
-    arguments: list[str],
-    source: bytes,
-    expected: bytes,
+def test_root_rewrite_home_collapses_exact_home_and_round_trips(
+    monkeypatch,
+    capsysbinary,
+) -> None:
+    source = b"dir: /home/alice\nsub: /home/alice/x\nkeep: ~/x /home/alice2\n"
+    monkeypatch.setenv("HOME", "/home/alice")
+    monkeypatch.setattr("sys.stdin", io.TextIOWrapper(io.BytesIO(source)))
+
+    assert cli.main(["rewrite", "home", "collapse"]) == 0
+    collapsed, err = capsysbinary.readouterr()
+    assert err == b""
+    assert collapsed == b"dir: __USER_HOME__\nsub: __USER_HOME__/x\nkeep: ~/x /home/alice2\n"
+
+    monkeypatch.setattr("sys.stdin", io.TextIOWrapper(io.BytesIO(collapsed)))
+    assert cli.main(["rewrite", "home", "expand"]) == 0
+    assert capsysbinary.readouterr() == (source, b"")
+
+
+@pytest.mark.parametrize("action", ["expand", "collapse"])
+def test_root_rewrite_home_leaves_tilde_text_unchanged(
+    action: str,
+    monkeypatch,
+    capsysbinary,
+) -> None:
+    source = b"proxy: ~\ndir: ~/projects ~/\n"
+    monkeypatch.setenv("HOME", "/home/alice")
+    monkeypatch.setattr("sys.stdin", io.TextIOWrapper(io.BytesIO(source)))
+
+    assert cli.main(["rewrite", "home", action]) == 0
+    assert capsysbinary.readouterr() == (source, b"")
+
+
+def test_root_rewrite_home_collapse_refuses_input_already_holding_the_token(
     monkeypatch,
     capsysbinary,
 ) -> None:
     monkeypatch.setenv("HOME", "/home/alice")
-    monkeypatch.setattr("sys.stdin", io.TextIOWrapper(io.BytesIO(source)))
+    monkeypatch.setattr(
+        "sys.stdin",
+        io.TextIOWrapper(io.BytesIO(b"a=/home/alice/x\nb=__USER_HOME__/y\n")),
+    )
 
-    assert cli.main(["rewrite", "home", *arguments]) == 0
-    assert capsysbinary.readouterr() == (expected, b"")
+    assert cli.main(["rewrite", "home", "collapse"]) == 1
+    captured = capsysbinary.readouterr()
+    assert captured.out == b""
+    assert b"__USER_HOME__" in captured.err
+    assert b"Traceback" not in captured.err
 
 
 def test_root_rewrite_home_preserves_all_unmatched_utf8_bytes(
     monkeypatch,
     capsysbinary,
 ) -> None:
-    source = b"\xef\xbb\xbfdecomposed=e\xcc\x81\r\n$HOME ${HOME}\tno-final-newline"
+    source = b"\xef\xbb\xbfdecomposed=e\xcc\x81\r\n$HOME ${HOME}\t~/x\tno-final-newline"
     monkeypatch.setenv("HOME", "/home/alice")
     monkeypatch.setattr("sys.stdin", io.TextIOWrapper(io.BytesIO(source)))
 
@@ -97,7 +108,7 @@ def test_root_rewrite_home_preserves_byte_fidelity_around_matches(
     monkeypatch,
     capsysbinary,
 ) -> None:
-    source = b"\xef\xbb\xbf first=~/one\r\nsecond=~/two\n  last=~/"
+    source = b"\xef\xbb\xbf first=__USER_HOME__/one\r\nsecond=__USER_HOME__/two\n  last=__USER_HOME__/"
     expected = b"\xef\xbb\xbf first=/home/alice/one\r\nsecond=/home/alice/two\n  last=/home/alice/"
     monkeypatch.setenv("HOME", "/home/alice")
     monkeypatch.setattr("sys.stdin", io.TextIOWrapper(io.BytesIO(source)))
@@ -116,7 +127,7 @@ def test_root_rewrite_home_invalid_home_fails_without_stdout(
         monkeypatch.delenv("HOME", raising=False)
     else:
         monkeypatch.setenv("HOME", home)
-    monkeypatch.setattr("sys.stdin", io.TextIOWrapper(io.BytesIO(b"~")))
+    monkeypatch.setattr("sys.stdin", io.TextIOWrapper(io.BytesIO(b"__USER_HOME__")))
 
     assert cli.main(["rewrite", "home", "expand"]) == 2
     captured = capsysbinary.readouterr()
@@ -130,7 +141,7 @@ def test_root_rewrite_home_invalid_utf8_is_atomic(
     capsysbinary,
 ) -> None:
     monkeypatch.setenv("HOME", "/home/alice")
-    monkeypatch.setattr("sys.stdin", io.TextIOWrapper(io.BytesIO(b"~/valid\nlate=\xff")))
+    monkeypatch.setattr("sys.stdin", io.TextIOWrapper(io.BytesIO(b"__USER_HOME__/valid\nlate=\xff")))
 
     assert cli.main(["rewrite", "home", "expand"]) == 1
     captured = capsysbinary.readouterr()
@@ -161,7 +172,7 @@ def test_root_rewrite_home_unreadable_file_fails_without_stdout(
     capsysbinary,
 ) -> None:
     source = tmp_path / "private.txt"
-    source.write_bytes(b"~")
+    source.write_bytes(b"__USER_HOME__")
     monkeypatch.setenv("HOME", "/home/alice")
 
     def deny_read(path: Path) -> bytes:
