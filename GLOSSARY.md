@@ -85,7 +85,7 @@ Order-preserving substitution of textual content without interpreting document s
 _Avoid_: Text transform, structured transform
 
 **Home Path Rewrite**:
-Reversible rewriting between paths under the active home directory and `~/...` when either appears as a complete path fragment in text; the bare `~` and the exact home path are rewritten only on opt-in.
+Reversible rewriting between the active home directory, written as a complete path fragment in text, and the `__USER_HOME__` token that stands for it in the repository.
 _Avoid_: Home normalization, home path transform
 
 **Render**:
