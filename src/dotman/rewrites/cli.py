@@ -8,6 +8,15 @@ from dotman.errors import UsageError
 from dotman.rewrites.home import HOME_TOKEN, active_home_path, collapse_home_paths, expand_home_paths
 
 
+_ROUND_TRIP_ERRORS = {
+    "collapse": f"input already contains {HOME_TOKEN}, which expand would replace with the home path",
+    "expand": (
+        f"input holds the absolute home path, or {HOME_TOKEN} attached to surrounding text"
+        f" (as in file://{HOME_TOKEN} or {HOME_TOKEN}.bak), which collapse would not restore"
+    ),
+}
+
+
 class HomeRewriteError(ValueError):
     def __init__(self, detail: str, *, path: Path | None = None) -> None:
         super().__init__(detail)
@@ -42,16 +51,16 @@ def run_home_rewrite(*, action: str, input_path: str | None) -> int:
     except UnicodeDecodeError as error:
         raise HomeRewriteError("input is not valid UTF-8", path=source_path) from error
 
-    if action == "collapse" and HOME_TOKEN in source_text:
-        # Expand would turn this token into the home path, so the round trip
-        # would not restore the input.
-        raise HomeRewriteError(
-            f"input already contains {HOME_TOKEN}, which expand would replace with the home path",
-            path=source_path,
-        )
-
-    rewrite = expand_home_paths if action == "expand" else collapse_home_paths
+    rewrite, inverse = (
+        (expand_home_paths, collapse_home_paths)
+        if action == "expand"
+        else (collapse_home_paths, expand_home_paths)
+    )
     rewritten_text = rewrite(source_text, home=home)
+    # Render and Capture run the two actions as a pair, so input the other
+    # action cannot restore would leave its target drifting forever.
+    if inverse(rewritten_text, home=home) != source_text:
+        raise HomeRewriteError(_ROUND_TRIP_ERRORS[action], path=source_path)
     # Preserve the original bytes on a no-op so byte identity is explicit and
     # cannot be weakened by a future change to text encoding behavior.
     output_bytes = source_bytes if rewritten_text == source_text else rewritten_text.encode("utf-8")

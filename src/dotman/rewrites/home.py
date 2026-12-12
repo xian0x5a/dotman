@@ -51,11 +51,7 @@ def expand_home_paths(text: str, *, home: str) -> str:
 
 
 def collapse_home_paths(text: str, *, home: str) -> str:
-    """Replace standalone active-home fragments with the home token, without parsing paths.
-
-    The caller must reject text that already holds the token: expand could not
-    tell it from a collapsed home path.
-    """
+    """Replace standalone active-home fragments with the home token, without parsing paths."""
 
     def rewrite(match: re.Match[str]) -> str:
         if _is_standalone_fragment(text, start=match.start(), end=match.end()):
