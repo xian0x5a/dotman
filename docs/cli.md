@@ -885,21 +885,19 @@ profile = "personal"
 
 ## Home Path Rewrites
 
-`dotman rewrite home expand [--bare-tilde] [INPUT|-]` replaces standalone `~/...` fragments with the active `$HOME`. `dotman rewrite home collapse [--bare-tilde] [INPUT|-]` replaces descendants of the active home path with `~/...`.
+`dotman rewrite home collapse [INPUT|-]` replaces the active home path and paths under it with `__USER_HOME__`, as in `__USER_HOME__/.config/app`. `dotman rewrite home expand [INPUT|-]` replaces every `__USER_HOME__` with the active `$HOME`. Pair them as `render` and `capture` for apps that need absolute paths, so the repository stays portable across home directories.
 
-By default a bare `~` and the exact home path stay unchanged, because a bare `~` is not a home path in every format: in YAML it means null. `--bare-tilde` also expands a standalone bare `~` and collapses the exact home path to `~`; use it only for files where a bare `~` means home, and pass it to both commands of a `render`/`capture` pair so the round trip stays stable.
+The repository spells home `__USER_HOME__` rather than `~` because these apps do not expand `~`: a raw copy of a `~/...` file would look valid while pointing at a literal `~` directory, and a bare `~` is null in YAML. No format or shell gives `__USER_HOME__` a meaning, so a stray copy shows its placeholder. Collapse refuses input that already contains `__USER_HOME__`, because expand would turn it into the home path and the round trip would not restore the input.
 
 The optional input is a UTF-8 file. Omit it or use `-` to read stdin. Rewritten content is written only to stdout; the command has no output operand, in-place mode, or `--stdout` flag. Dotman reads and strictly decodes the complete input before emitting anything, so invalid UTF-8 and input errors cannot produce partial output. Unmatched bytes, including a UTF-8 BOM, line endings, whitespace, final-newline state, ordering, and Unicode normalization, remain unchanged.
 
-`$HOME` is the only home source. It must contain a non-root absolute POSIX path; trailing slashes are ignored. Matching is lexical and does not inspect the filesystem, resolve symlinks, normalize path components, or expand other home shorthands. Attached names, URLs, escaped fragments, `~user`, `~+`, `~-`, `$HOME`, and `${HOME}` remain unchanged.
+`$HOME` is the only home source. It must contain a non-root absolute POSIX path; trailing slashes are ignored. Collapse matches lexically and does not inspect the filesystem, resolve symlinks, normalize path components, or rewrite other home spellings. It rewrites the home path only as a standalone fragment, so attached names (`/home/me2`, `/mnt/home/me`), URLs, and escaped fragments remain unchanged, as do `~`, `~user`, `$HOME`, and `${HOME}`. Expand is a plain text replacement.
 
 Home Path Rewrites run without repository discovery, configuration, profile resolution, or sync-engine construction.
 
 ```console
-dotman rewrite home collapse settings.conf
+dotman rewrite home collapse settings.conf > portable.conf
 cat portable.conf | dotman rewrite home expand > settings.conf
-dotman rewrite home collapse --bare-tilde kitty.conf > portable-kitty.conf
-dotman rewrite home expand --bare-tilde portable-kitty.conf > kitty.conf
 ```
 
 ## Structured JSON transforms

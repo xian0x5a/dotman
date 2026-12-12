@@ -5,7 +5,7 @@ import sys
 from pathlib import Path
 
 from dotman.errors import UsageError
-from dotman.rewrites.home import active_home_path, collapse_home_paths, expand_home_paths
+from dotman.rewrites.home import HOME_TOKEN, active_home_path, collapse_home_paths, expand_home_paths
 
 
 class HomeRewriteError(ValueError):
@@ -33,7 +33,7 @@ def _read_input(input_path: str | None) -> tuple[bytes, Path | None]:
         raise HomeRewriteError(f"could not read input: {error.strerror or error}", path=path) from error
 
 
-def run_home_rewrite(*, action: str, input_path: str | None, bare_tilde: bool) -> int:
+def run_home_rewrite(*, action: str, input_path: str | None) -> int:
     home = active_home_path(os.environ)
 
     source_bytes, source_path = _read_input(input_path)
@@ -42,8 +42,16 @@ def run_home_rewrite(*, action: str, input_path: str | None, bare_tilde: bool) -
     except UnicodeDecodeError as error:
         raise HomeRewriteError("input is not valid UTF-8", path=source_path) from error
 
+    if action == "collapse" and HOME_TOKEN in source_text:
+        # Expand would turn this token into the home path, so the round trip
+        # would not restore the input.
+        raise HomeRewriteError(
+            f"input already contains {HOME_TOKEN}, which expand would replace with the home path",
+            path=source_path,
+        )
+
     rewrite = expand_home_paths if action == "expand" else collapse_home_paths
-    rewritten_text = rewrite(source_text, home=home, bare_tilde=bare_tilde)
+    rewritten_text = rewrite(source_text, home=home)
     # Preserve the original bytes on a no-op so byte identity is explicit and
     # cannot be weakened by a future change to text encoding behavior.
     output_bytes = source_bytes if rewritten_text == source_text else rewritten_text.encode("utf-8")

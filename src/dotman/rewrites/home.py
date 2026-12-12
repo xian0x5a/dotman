@@ -7,7 +7,12 @@ from collections.abc import Mapping
 from dotman.errors import UsageError
 
 
-_HOME_SHORTHAND = re.compile(r"~")
+# Repository spelling of the active home path. Not `~`: the rewrite serves apps
+# that do not expand `~`, so a raw copy of a `~/...` file would look valid yet
+# point at a literal `~` directory, and a bare `~` is null in YAML. No format
+# or shell gives this token a meaning, so a raw copy shows its placeholder.
+HOME_TOKEN = "__USER_HOME__"
+
 _WORD_CHARACTER = re.compile(r"\w")
 # Treat path/name punctuation as attachment on the left to protect URLs and
 # escapes. Slash stays open on the right so genuine child paths still rewrite.
@@ -39,29 +44,22 @@ def active_home_path(environment: Mapping[str, str]) -> str:
     return trimmed_home
 
 
-def _rewrite_standalone_fragments(
-    text: str, fragment: re.Pattern[str], replacement: str, *, bare_tilde: bool
-) -> str:
+def expand_home_paths(text: str, *, home: str) -> str:
+    """Replace every home token with the active home path."""
+
+    return text.replace(HOME_TOKEN, home)
+
+
+def collapse_home_paths(text: str, *, home: str) -> str:
+    """Replace standalone active-home fragments with the home token, without parsing paths.
+
+    The caller must reject text that already holds the token: expand could not
+    tell it from a collapsed home path.
+    """
+
     def rewrite(match: re.Match[str]) -> str:
-        # A bare `~` is not a home path in every format (YAML reads it as
-        # null), so only child paths rewrite unless the caller opts in.
-        is_child_path = text.startswith("/", match.end())
-        if (bare_tilde or is_child_path) and _is_standalone_fragment(
-            text, start=match.start(), end=match.end()
-        ):
-            return replacement
+        if _is_standalone_fragment(text, start=match.start(), end=match.end()):
+            return HOME_TOKEN
         return match.group()
 
-    return fragment.sub(rewrite, text)
-
-
-def expand_home_paths(text: str, *, home: str, bare_tilde: bool = False) -> str:
-    """Expand standalone home shorthand fragments without parsing paths."""
-
-    return _rewrite_standalone_fragments(text, _HOME_SHORTHAND, home, bare_tilde=bare_tilde)
-
-
-def collapse_home_paths(text: str, *, home: str, bare_tilde: bool = False) -> str:
-    """Collapse standalone active-home fragments without parsing paths."""
-
-    return _rewrite_standalone_fragments(text, re.compile(re.escape(home)), "~", bare_tilde=bare_tilde)
+    return re.compile(re.escape(home)).sub(rewrite, text)

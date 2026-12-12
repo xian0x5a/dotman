@@ -573,22 +573,14 @@ def build_parser() -> argparse.ArgumentParser:
     rewrite_home_parser = rewrite_subparsers.add_parser(
         "home",
         help="Rewrite active home path fragments",
-        description="Rewrite between active home path fragments and '~'",
+        description="Rewrite between active home path fragments and __USER_HOME__",
     )
     rewrite_home_subparsers = rewrite_home_parser.add_subparsers(
         dest="rewrite_action", required=True, title="actions", metavar="<action>"
     )
-    for action, help_text, bare_tilde_help in (
-        (
-            "expand",
-            "Expand standalone '~/' fragments to the active $HOME",
-            "Also expand a standalone bare '~'; not for YAML, where '~' is null",
-        ),
-        (
-            "collapse",
-            "Collapse paths under the active $HOME to '~/'",
-            "Also collapse the exact active home path to '~'; not for YAML, where '~' is null",
-        ),
+    for action, help_text in (
+        ("expand", "Replace __USER_HOME__ with the active $HOME"),
+        ("collapse", "Replace the active $HOME and paths under it with __USER_HOME__"),
     ):
         action_parser = rewrite_home_subparsers.add_parser(
             action,
@@ -600,11 +592,6 @@ def build_parser() -> argparse.ArgumentParser:
             nargs="?",
             metavar="<input>",
             help="UTF-8 input file; omit or use '-' to read stdin",
-        )
-        action_parser.add_argument(
-            "--bare-tilde",
-            action="store_true",
-            help=bare_tilde_help,
         )
 
     transform_parser = subparsers.add_parser(
