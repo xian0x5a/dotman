@@ -75,6 +75,50 @@ def test_root_rewrite_home_leaves_tilde_text_unchanged(
     assert capsysbinary.readouterr() == (source, b"")
 
 
+def test_root_rewrite_home_round_trips_repo_text_through_expand_then_collapse(
+    monkeypatch,
+    capsysbinary,
+) -> None:
+    repo_text = b'a=__USER_HOME__\nb=__USER_HOME__/x\nc="__USER_HOME__"\nd=/home/alice2 ~/x\n'
+    monkeypatch.setenv("HOME", "/home/alice")
+    monkeypatch.setattr("sys.stdin", io.TextIOWrapper(io.BytesIO(repo_text)))
+
+    assert cli.main(["rewrite", "home", "expand"]) == 0
+    rendered, err = capsysbinary.readouterr()
+    assert err == b""
+    assert rendered == b'a=/home/alice\nb=/home/alice/x\nc="/home/alice"\nd=/home/alice2 ~/x\n'
+
+    monkeypatch.setattr("sys.stdin", io.TextIOWrapper(io.BytesIO(rendered)))
+    assert cli.main(["rewrite", "home", "collapse"]) == 0
+    assert capsysbinary.readouterr() == (repo_text, b"")
+
+
+@pytest.mark.parametrize(
+    "source",
+    [
+        pytest.param(b"file://__USER_HOME__/x\n", id="url-attached"),
+        pytest.param(b"-I__USER_HOME__/inc\n", id="prefix-attached"),
+        pytest.param(b"__USER_HOME__.bak\n", id="suffix-dot"),
+        pytest.param(b"__USER_HOME__-old\n", id="suffix-dash"),
+        pytest.param(b"pre__USER_HOME__\n", id="word-attached"),
+        pytest.param(b"dir=/home/alice/x\n", id="absolute-home"),
+    ],
+)
+def test_root_rewrite_home_expand_refuses_input_collapse_cannot_restore(
+    source: bytes,
+    monkeypatch,
+    capsysbinary,
+) -> None:
+    monkeypatch.setenv("HOME", "/home/alice")
+    monkeypatch.setattr("sys.stdin", io.TextIOWrapper(io.BytesIO(source)))
+
+    assert cli.main(["rewrite", "home", "expand"]) == 1
+    captured = capsysbinary.readouterr()
+    assert captured.out == b""
+    assert b"__USER_HOME__" in captured.err
+    assert b"Traceback" not in captured.err
+
+
 def test_root_rewrite_home_collapse_refuses_input_already_holding_the_token(
     monkeypatch,
     capsysbinary,
@@ -96,7 +140,7 @@ def test_root_rewrite_home_preserves_all_unmatched_utf8_bytes(
     monkeypatch,
     capsysbinary,
 ) -> None:
-    source = b"\xef\xbb\xbfdecomposed=e\xcc\x81\r\n$HOME ${HOME}\t~/x\tno-final-newline"
+    source = b"\xef\xbb\xbfdecomposed=e\xcc\x81\r\n$HOME ${HOME}\tno-final-newline"
     monkeypatch.setenv("HOME", "/home/alice")
     monkeypatch.setattr("sys.stdin", io.TextIOWrapper(io.BytesIO(source)))
 
