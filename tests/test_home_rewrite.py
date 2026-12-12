@@ -15,7 +15,7 @@ def test_collapse_replaces_exact_home_and_descendants_with_token() -> None:
     )
 
 
-def test_expand_replaces_the_token_wherever_it_appears() -> None:
+def test_expand_replaces_standalone_tokens() -> None:
     text = "a=__USER_HOME__ b=__USER_HOME__/x c=\"__USER_HOME__\""
 
     assert expand_home_paths(text, home="/home/alice") == (
