@@ -8,6 +8,7 @@ from contextlib import ExitStack
 from dataclasses import dataclass, replace
 from concurrent.futures import ThreadPoolExecutor
 from difflib import unified_diff
+from functools import cache
 from itertools import groupby
 import re
 import signal
@@ -27,8 +28,11 @@ from textual.app import App, ComposeResult, SuspendNotSupported
 from textual.binding import Binding
 from textual.cache import LRUCache
 from textual.containers import Horizontal, Vertical, VerticalScroll
+from textual.driver import Driver
 from textual.errors import NoWidget
 from textual.geometry import Size
+from textual.message import Message
+from textual.messages import InBandWindowResize
 from textual.reactive import reactive
 from textual.selection import Selection
 from textual.widget import Widget
@@ -1179,6 +1183,183 @@ TRANSIENT_NOTICE_SECONDS = 2.0
 FULL_VIEW_LEAD_LINES = 3
 
 
+@cache
+def _sync_deck_linux_driver_class(base: type[Driver]) -> type[Driver]:
+    """Use Mode 2048 and pixel mouse only once the terminal emits CSI 48;...t."""
+    from codecs import getincrementaldecoder
+    import os
+    import selectors
+    from threading import RLock
+
+    from textual._loop import loop_last
+    from textual._parser import ParseError
+    from textual._xterm_parser import XTermParser
+
+    class _SafePixelXTermParser(XTermParser):
+        def __init__(self, debug: bool = False, *, is_mouse_pixels_enabled) -> None:
+            super().__init__(debug)
+            self._is_mouse_pixels_enabled = is_mouse_pixels_enabled
+
+        def parse_mouse_code(self, code: str) -> Message | None:
+            # Textual's XTermParser sets mouse_pixels=True on any CSI 48;...t,
+            # even when a multiplexer (e.g. tmux) reports 0;0 pixels, dividing by
+            # zero on the next mouse event. Mirror the driver's actual CSI ? 1016
+            # state and require strictly positive cell and pixel dimensions.
+            self.mouse_pixels = (
+                self._is_mouse_pixels_enabled()
+                and self.terminal_pixel_size is not None
+                and self.terminal_size is not None
+                and self.terminal_pixel_size[0] > 0
+                and self.terminal_pixel_size[1] > 0
+                and self.terminal_size[0] > 0
+                and self.terminal_size[1] > 0
+            )
+            return super().parse_mouse_code(code)
+
+    class _SyncDeckLinuxDriver(base):  # type: ignore[valid-type, misc]
+        def __init__(self, *args, **kwargs) -> None:
+            # Initialize before super().__init__ installs SIGTSTP/SIGCONT handlers;
+            # RLock prevents same-thread deadlock if SIGTSTP fires while locked.
+            self._mode_lock = RLock()
+            self._application_mode = False
+            self._in_band_resize_requested = False
+            super().__init__(*args, **kwargs)
+
+        def start_application_mode(self) -> None:
+            with self._mode_lock:
+                self._application_mode = True
+                self._in_band_resize_requested = False
+                self._in_band_window_resize = False
+                self._mouse_pixels = False
+            # Reset smooth scrolling across suspend/resume in case the resumed
+            # terminal no longer emits CSI 48;...t reports.
+            Driver.process_message(self, InBandWindowResize(False, False))
+            super().start_application_mode()
+
+        def stop_application_mode(self) -> None:
+            with self._mode_lock:
+                self._application_mode = False
+            super().stop_application_mode()
+
+        def _disable_in_band_window_resize(self) -> None:
+            with self._mode_lock:
+                if self._in_band_resize_requested or self._in_band_window_resize:
+                    self.write("\x1b[?2048l")
+                    self._in_band_resize_requested = False
+                    self._in_band_window_resize = False
+
+        def _disable_mouse_pixels(self) -> None:
+            if self._mouse_pixels:
+                self.write("\x1b[?1016l")
+                self._mouse_pixels = False
+
+        def _disable_mouse_support(self) -> None:
+            with self._mode_lock:
+                self._disable_mouse_pixels()
+            super()._disable_mouse_support()
+
+        def run_input_thread(self) -> None:
+            """Same input loop as LinuxDriver, using _SafePixelXTermParser."""
+            selector = selectors.SelectSelector()
+            selector.register(self.fileno, selectors.EVENT_READ)
+
+            fileno = self.fileno
+            event_read = selectors.EVENT_READ
+
+            parser = _SafePixelXTermParser(
+                self._debug, is_mouse_pixels_enabled=lambda: self._mouse_pixels
+            )
+            feed = parser.feed
+            tick = parser.tick
+            decode = getincrementaldecoder("utf-8")().decode
+            read = os.read
+
+            def process_selector_events(
+                selector_events: list[tuple[selectors.SelectorKey, int]],
+                final: bool = False,
+            ) -> None:
+                for last, (_selector_key, mask) in loop_last(selector_events):
+                    if mask & event_read:
+                        unicode_data = decode(read(fileno, 1024 * 4), final=final and last)
+                        if not unicode_data:
+                            break
+                        for event in feed(unicode_data):
+                            self.process_message(event)
+                for event in tick():
+                    self.process_message(event)
+
+            try:
+                while not self.exit_event.is_set():
+                    process_selector_events(selector.select(0.1))
+                selector.unregister(self.fileno)
+                process_selector_events(selector.select(0.1), final=True)
+            finally:
+                selector.close()
+                try:
+                    for _ in feed(""):
+                        pass
+                except (EOFError, ParseError):
+                    pass
+
+        def process_message(self, message: Message) -> None:
+            # Terminals embedding a VT parser (such as herdr-core/libghostty-vt)
+            # may answer DECRQM 2048 as supported without emitting CSI 48;...t,
+            # reporting resizes only via SIGWINCH. Wait for a real CSI 48;...t
+            # Resize through process_message before disabling SIGWINCH or turning
+            # on SGR pixel mouse reporting (CSI ? 1016 h), and keep 1016 synchronized
+            # with positive pixel dimensions on every CSI 48 update.
+            if isinstance(message, InBandWindowResize):
+                with self._mode_lock:
+                    if self._application_mode and message.supported:
+                        # Sending CSI ? 2048 h even when already enabled asks the
+                        # terminal for an immediate CSI 48;...t report.
+                        self._enable_in_band_window_resize()
+                        self._in_band_resize_requested = True
+                return
+            if isinstance(message, events.Resize):
+                smooth_update: InBandWindowResize | None = None
+                has_cells = message.size.width > 0 and message.size.height > 0
+                has_pixels = (
+                    has_cells
+                    and message.pixel_size is not None
+                    and message.pixel_size.width > 0
+                    and message.pixel_size.height > 0
+                )
+                wants_mouse_pixels = self._mouse and has_pixels
+                with self._mode_lock:
+                    if not has_cells:
+                        # Malformed 0-cell CSI 48 must not collapse App size or
+                        # disable SIGWINCH; still reset pixel mouse because
+                        # XTermParser already overwrote terminal_size with 0.
+                        if self._application_mode and self._mouse_pixels:
+                            self._disable_mouse_pixels()
+                            smooth_update = InBandWindowResize(True, False)
+                    elif self._application_mode and self._in_band_resize_requested:
+                        first_in_band = not self._in_band_window_resize
+                        self._in_band_window_resize = True
+                        if wants_mouse_pixels:
+                            if not self._mouse_pixels:
+                                self._enable_mouse_pixels()
+                                smooth_update = InBandWindowResize(True, True)
+                            elif first_in_band:
+                                smooth_update = InBandWindowResize(True, True)
+                        else:
+                            if self._mouse_pixels:
+                                self._disable_mouse_pixels()
+                                smooth_update = InBandWindowResize(True, False)
+                            elif first_in_band:
+                                smooth_update = InBandWindowResize(True, False)
+                if smooth_update is not None:
+                    Driver.process_message(self, smooth_update)
+                if not has_cells:
+                    return
+                Driver.process_message(self, message)
+                return
+            Driver.process_message(self, message)
+
+    return _SyncDeckLinuxDriver
+
+
 class SyncDeckApp(App[bool]):
     """Terminal adapter: the public session remains the sole mutation authority."""
 
@@ -1282,6 +1463,15 @@ class SyncDeckApp(App[bool]):
         self._match_index = 0
         # Filters name Targets and searches find file text, so each keeps its own history.
         self._search_history: dict[str, list[str]] = {"filter": [], "search": []}
+
+    def get_driver_class(self) -> type[Driver]:
+        driver_class = super().get_driver_class()
+        if (
+            driver_class.__module__ == "textual.drivers.linux_driver"
+            and driver_class.__name__ == "LinuxDriver"
+        ):
+            return _sync_deck_linux_driver_class(driver_class)
+        return driver_class
 
     def exit(self, result: bool | None = None, return_code: int = 0, message: RenderableType | None = None) -> None:
         # Textual's exit() overwrites the return code. After an unhandled error the
