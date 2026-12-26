@@ -177,6 +177,24 @@ def test_transform_file_output_failure_preserves_existing_destination(
     assert list(tmp_path.glob(".dotman-*.tmp")) == []
 
 
+def test_transform_output_keeps_a_symlink_loop_instead_of_replacing_it(tmp_path: Path) -> None:
+    base_path = tmp_path / "base"
+    base_path.write_text("ref\n", encoding="utf-8")
+    first = tmp_path / "loop-a"
+    second = tmp_path / "loop-b"
+    first.symlink_to(second)
+    second.symlink_to(first)
+
+    with pytest.raises(OSError, match="Too many levels of symbolic links"):
+        MODULE.write_output_to_path(
+            first,
+            MODULE.TransformOutput(content="after\n", mode_reference_path=base_path),
+        )
+
+    assert first.is_symlink() and first.readlink() == second
+    assert second.is_symlink() and second.readlink() == first
+
+
 def test_root_cli_supports_stdin_and_output_dash(monkeypatch, capsys) -> None:
     from dotman import cli
 

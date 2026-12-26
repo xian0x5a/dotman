@@ -11,6 +11,7 @@ from typing import Sequence
 
 from dotman import file_access
 from dotman.atomic_files import write_bytes_atomic, write_text_atomic
+from dotman.paths import real_path
 from dotman.toml_utils import TomlLoadError, dump_toml_text, load_toml_file
 from dotman.models import PackagePlan, SnapshotConfig
 
@@ -171,7 +172,7 @@ def create_push_snapshot(plans: Sequence[PackagePlan], snapshot_config: Snapshot
             live_path_is_symlink = live_path.is_symlink()
 
             file_symlink_mode = entry.get("file_symlink_mode", "prompt")
-            restore_path = live_path.resolve(strict=False) if live_path_is_symlink and file_symlink_mode == "follow" else None
+            restore_path = real_path(live_path) if live_path_is_symlink and file_symlink_mode == "follow" else None
             managed_path = restore_path or live_path
             current_is_symlink = managed_path.is_symlink()
             directory = managed_path.is_dir() and not current_is_symlink

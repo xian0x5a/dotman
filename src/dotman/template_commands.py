@@ -7,6 +7,7 @@ from collections.abc import Sequence
 from pathlib import Path
 
 from dotman.errors import UsageError
+from dotman.paths import real_path
 from dotman.templates import (
     build_template_context,
     render_template_file,
@@ -196,7 +197,7 @@ def run_patch_capture(
     ):
         if path_text is not None and not Path(path_text).expanduser().exists():
             raise UsageError(f"{label} does not exist: {path_text}")
-    resolved_repo_path = Path(repo_path).expanduser().resolve()
+    resolved_repo_path = real_path(Path(repo_path).expanduser())
     variables = _template_vars_from_dotman_env(dict(os.environ))
     _apply_template_var_assignments(variables, var_assignments)
     resolved_profile = profile or os.environ.get("DOTMAN_PROFILE") or "default"

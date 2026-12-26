@@ -40,6 +40,7 @@ from dotman.models import (
     path_rule_selects,
 )
 from dotman.package_resolution import resolve_package_ids
+from dotman.paths import real_path
 from dotman.repository import Repository
 from dotman.templates import render_template_file, render_template_string
 
@@ -378,7 +379,7 @@ def existing_target_path_kind(path: Path, *, follow_symlink: bool = False) -> st
     if path.is_symlink():
         if not follow_symlink:
             return "file"
-        resolved_path = path.resolve(strict=False)
+        resolved_path = real_path(path)
         if resolved_path.is_dir():
             return "directory"
         if resolved_path.exists():

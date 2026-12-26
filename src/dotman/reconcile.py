@@ -12,6 +12,7 @@ from dotman.atomic_files import write_text_atomic
 from dotman.editor import editor_command
 from dotman.errors import UsageError
 from dotman.models import AdditionalSource
+from dotman.paths import real_path
 from dotman.command_runtime import CommandRequest, CommandResult, current_command_runtime
 from dotman.file_access import chmod, read_bytes, write_bytes_atomic as sudo_write_bytes_atomic
 
@@ -157,8 +158,8 @@ def resolve_editor_additional_sources(entries: tuple[AdditionalSource, ...]) -> 
     # carry the child root.
     source_paths: list[Path] = []
     for entry in entries:
-        root = entry.root.expanduser().resolve()
-        source_path = (root / entry.path).resolve()
+        root = real_path(entry.root.expanduser())
+        source_path = real_path(root / entry.path)
         try:
             source_path.relative_to(root)
         except ValueError as exc:

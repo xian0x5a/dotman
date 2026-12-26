@@ -11,6 +11,8 @@ from typing import Any
 
 from jinja2 import Environment, FileSystemLoader, Template, TemplateNotFound, TemplateSyntaxError, Undefined, UndefinedError, meta, nodes
 
+from dotman.paths import real_path
+
 
 class DotmanUndefined(Undefined):
     def __bool__(self) -> bool:
@@ -295,8 +297,8 @@ def discover_template_file_dependencies(path: Path) -> tuple[Path, ...]:
         except TemplateNotFound as exc:
             raise ValueError(f"jinja template dependency not found from {path}: {template_name}") from exc
 
-        resolved_path = Path(filename).resolve()
-        if resolved_path != path.resolve():
+        resolved_path = real_path(Path(filename))
+        if resolved_path != real_path(path):
             discovered_paths.append(resolved_path)
 
         try:

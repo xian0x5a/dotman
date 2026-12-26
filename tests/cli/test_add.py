@@ -13,6 +13,7 @@ import dotman.cli_interaction as cli
 from dotman.add import AddOperationResult, AddReviewResult, resolve_live_path_spec, review_add_manifest
 from dotman.cli import main
 from dotman.command_runtime import ArgvCommand, CommandResult, MemoryCommandRuntime
+from dotman.errors import UsageError
 from dotman.interaction import ConfirmationRequest, ScriptedInteraction
 
 from tests.helpers import capture_parser_help, write_named_manager_config
@@ -826,3 +827,43 @@ def test_add_cli_creates_a_namespaced_sibling_next_to_an_existing_package(
     assert payload["package_id"] == "work/tools"
     assert (repo_root / "packages" / "work" / "tools" / "package.toml").is_file()
     assert _package_selectors(config_path, capsys) == {"fixture:work/git", "fixture:work/tools"}
+
+
+def test_resolve_live_path_spec_reports_a_link_loop_without_raising(tmp_path: Path) -> None:
+    home = tmp_path / "home"
+    home.mkdir()
+    (home / "l1").symlink_to("l2")
+    (home / "l2").symlink_to("l1")
+
+    with pytest.raises(UsageError) as exc_info:
+        resolve_live_path_spec(str(home / "l1"), home=home)
+
+    assert str(exc_info.value) == f"live path symlinks are not supported: {home / 'l1'}"
+
+
+def test_add_cli_reports_a_link_loop_live_path_without_runtime_error(tmp_path: Path, monkeypatch, capsys) -> None:
+    home = tmp_path / "home"
+    home.mkdir()
+    monkeypatch.setenv("HOME", str(home))
+    (home / "l1").symlink_to("l2")
+    (home / "l2").symlink_to("l1")
+    repo_root = tmp_path / "repo"
+    _write_repo(repo_root, {"git": ""})
+    config_path = write_named_manager_config(tmp_path, {"fixture": repo_root})
+
+    exit_code = main([
+        "--config",
+        str(config_path),
+        "--json",
+        "--no-confirm",
+        "add",
+        str(home / "l1"),
+        "fixture:git",
+    ])
+    captured = capsys.readouterr()
+
+    assert exit_code == 2
+    assert "Traceback" not in captured.err
+    assert "RuntimeError" not in captured.err
+    assert "live path symlinks are not supported" in captured.err
+    assert str(home / "l1") in captured.err

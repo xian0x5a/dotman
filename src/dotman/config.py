@@ -5,6 +5,7 @@ from pathlib import Path
 
 from dotman.errors import UsageError
 from dotman.models import GitConfig, ManagerConfig, RepoConfig, SnapshotConfig, UiConfig, UiMenusConfig
+from dotman.paths import real_path
 from dotman.printable import SELECTOR_ID_RESERVED_CHARACTERS, validate_printable
 from dotman.sync_commit import validate_commit_message_template
 from dotman.toml_utils import load_toml_file
@@ -51,21 +52,12 @@ def default_snapshot_root() -> Path:
     return data_home / "dotman" / "snapshots"
 
 
-def _real_path(path: Path) -> Path:
-    """Path.resolve() without its Python 3.12 RuntimeError on a link loop.
-
-    realpath leaves a loop in place, so the read that follows fails with an
-    OSError the caller already reports; Python 3.13 resolve() does the same.
-    """
-    return Path(os.path.realpath(path))
-
-
 def expand_path(value: str, *, base_dir: Path | None = None, dereference: bool = True) -> Path:
     expanded = Path(os.path.expandvars(os.path.expanduser(value)))
     if not expanded.is_absolute() and base_dir is not None:
         expanded = base_dir / expanded
     if dereference:
-        return _real_path(expanded)
+        return real_path(expanded)
     # Managed target paths should keep the user-declared pathname as identity
     # instead of silently following a live symlink to a different file.
     return Path(os.path.abspath(expanded))
@@ -166,14 +158,14 @@ def _load_repo_entry(
         path=expand_path(repo_path_value, base_dir=config_dir),
         order=order_value,
         state_key=state_key,
-        state_path=_real_path(default_repo_state_dir(state_key)),
-        local_override_path=_real_path(default_local_override_path(repo_name)),
+        state_path=real_path(default_repo_state_dir(state_key)),
+        local_override_path=real_path(default_local_override_path(repo_name)),
     )
 
 
 def load_manager_config(config_path: str | Path | None = None) -> ManagerConfig:
     resolved_path = Path(config_path) if config_path is not None else default_config_path()
-    resolved_path = _real_path(resolved_path.expanduser())
+    resolved_path = real_path(resolved_path.expanduser())
     missing_config_hint = "Create config.toml with at least one [repos.<name>] entry, or pass --config <config-path>."
     if not resolved_path.exists():
         raise ManagerConfigLoadError(
@@ -234,7 +226,7 @@ def load_manager_config(config_path: str | Path | None = None) -> ManagerConfig:
     snapshot_path = (
         expand_path(snapshot_path_value, base_dir=resolved_path.parent)
         if snapshot_path_value is not None
-        else _real_path(default_snapshot_root())
+        else real_path(default_snapshot_root())
     )
     max_generations_value = validate_positive_integer(
         snapshots_payload.get("max_generations", 10),

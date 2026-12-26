@@ -11,6 +11,7 @@ from dotman.sync_directory import repository_claims
 from dotman.templates import discover_template_file_dependencies
 from dotman.execution import directory_synced_file_mode
 from dotman.projection import TargetMetadata, file_is_executable
+from dotman.paths import real_path
 
 from dotman.sync_base_store import FilePresent, Missing, DirectoryChildPresent, SyncBasePayload
 
@@ -61,7 +62,7 @@ def freeze_additional_sources(*, metadata, repo_root, primary_sources: PrimarySo
         raise ValueError('An Additional Source cannot be another Sync Unit Primary Source')
     for path in [metadata.repo_path, *sources]:
         path.relative_to(repo_root)
-        if path.is_symlink() or path.resolve() != path:
+        if path.is_symlink() or real_path(path) != path:
             raise ValueError('Editor sources must be regular repository paths')
     return {path: path.read_bytes() for path in sources}
 
@@ -79,7 +80,7 @@ def repository_workspace(*, metadata, repo_root, preimages):
             return root / path.relative_to(repo_root)
         for path, content in preimages.items():
             destination = staged(path)
-            if destination.is_symlink() or destination.resolve() != destination:
+            if destination.is_symlink() or real_path(destination) != destination:
                 raise ValueError('Editor sources must be regular repository paths')
             destination.parent.mkdir(parents=True, exist_ok=True)
             destination.write_bytes(content)
@@ -93,7 +94,7 @@ def edit_sources(*, observation, initial, metadata, repo_root, preimages, additi
     retained = {change.path: change for change in additional}
     with repository_workspace(metadata=metadata, repo_root=repo_root, preimages=preimages) as (staged_metadata, staged):
         primary = staged(metadata.repo_path)
-        if primary.is_symlink() or primary.resolve() != primary:
+        if primary.is_symlink() or real_path(primary) != primary:
             raise ValueError('Editor sources must be regular repository paths')
         primary.parent.mkdir(parents=True, exist_ok=True)
         primary.write_bytes(initial.content if isinstance(initial, (FilePresent, DirectoryChildPresent)) else b'')

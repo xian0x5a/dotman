@@ -14,6 +14,7 @@ from typing import Any, Callable, ClassVar, Iterable
 
 from dotman.atomic_files import write_bytes_atomic, write_text_atomic
 from dotman.errors import UsageError
+from dotman.paths import real_path
 
 STDIN_PATH = Path("-")
 # A selector with this prefix removes paths from the selection instead of adding them.
@@ -542,14 +543,22 @@ def write_output_to_path(output_path: Path, output: TransformOutput) -> None:
     # Resolve so a symlinked output updates its target instead of being
     # replaced by a regular file, and so differently spelled paths to the same
     # file are recognized as the reused compare file.
-    output_path = output_path.resolve()
+    output_path = real_path(output_path)
+    # real_path() leaves a symlink loop in the path; stat() it here, before the
+    # atomic replace, so a loop is reported as an OSError (handled by the CLI)
+    # instead of silently replacing the looping link with a regular file.
+    # A missing output is normal and stat() raises FileNotFoundError for it.
+    try:
+        output_path.stat()
+    except FileNotFoundError:
+        pass
     output_path.parent.mkdir(parents=True, exist_ok=True)
 
     # Reusing the existing compare file is intentional. If that same path is also
     # the destination, skip the rewrite to preserve metadata like mtime.
     if (
         output.reused_compare_path is not None
-        and output.reused_compare_path.resolve() == output_path
+        and real_path(output.reused_compare_path) == output_path
     ):
         sync_output_mode(output.mode_reference_path, output_path)
         return

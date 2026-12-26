@@ -24,6 +24,7 @@ from dotman.manifest import (
     validate_target_name,
 )
 from dotman.models import PackageSpec, TargetSpec, repo_qualified_target_text
+from dotman.paths import real_path
 from dotman.printable import validate_printable
 from dotman.repository import Repository
 from dotman.toml_utils import dump_toml_text, load_toml_text
@@ -87,16 +88,16 @@ class AddReviewResult:
 
 
 def resolve_live_path_spec(live_path_text: str, *, cwd: Path | None = None, home: Path | None = None) -> LivePathSpec:
-    current_dir = (cwd or Path.cwd()).resolve()
-    home_dir = (home or Path.home()).resolve()
+    current_dir = real_path(cwd or Path.cwd())
+    home_dir = real_path(home or Path.home())
     candidate_path = Path(os.path.expanduser(live_path_text))
     if not candidate_path.is_absolute():
         candidate_path = current_dir / candidate_path
     if not candidate_path.exists() and not candidate_path.is_symlink():
-        raise UsageError(f"live path does not exist: {candidate_path.resolve(strict=False)}")
+        raise UsageError(f"live path does not exist: {real_path(candidate_path)}")
     if candidate_path.is_symlink():
-        raise UsageError(f"live path symlinks are not supported: {candidate_path.resolve(strict=False)}")
-    resolved_path = candidate_path.resolve()
+        raise UsageError(f"live path symlinks are not supported: {real_path(candidate_path)}")
+    resolved_path = real_path(candidate_path)
     file_mode = stat.S_IMODE(resolved_path.stat().st_mode)
     if resolved_path.is_file():
         target_kind = "file"

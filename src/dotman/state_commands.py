@@ -12,6 +12,7 @@ from dotman.add_resolution import AddResolver
 from dotman.config import default_config_path, load_manager_config
 from dotman.edit_resolution import EditResolver
 from dotman.engine import DotmanEngine
+from dotman.paths import real_path
 from dotman.repository import LocalOverrideError
 from dotman.interaction import ConfirmationRequest, Interaction
 from dotman.terminal import emit_interrupt_notice
@@ -283,4 +284,4 @@ class StateCommandRunner:
 
 def _resolve_edit_config_path(config_path: str | None) -> Path:
     selected_path = Path(config_path).expanduser() if config_path is not None else default_config_path()
-    return selected_path.resolve()
+    return real_path(selected_path)

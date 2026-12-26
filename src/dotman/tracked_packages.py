@@ -8,6 +8,7 @@ from dotman.collisions import resolve_tracked_target_winners
 from dotman.config import expand_path
 from dotman.errors import UsageError
 from dotman.manifest import deep_merge, infer_profile_os
+from dotman.paths import real_path
 from dotman.projection import default_compare_live, resolve_target_kind
 from dotman.models import (
     FullSpecSelector,
@@ -423,7 +424,7 @@ def summarize_targets(
             raise UsageError(f"target '{config_label}' must define source and path")
         rendered_source = render_template_string(target.source, context, base_dir=target.declared_in, source_path=target.declared_in)
         rendered_path = render_template_string(target.path, context, base_dir=target.declared_in, source_path=target.declared_in)
-        repo_path = (target.declared_in / rendered_source).resolve()
+        repo_path = real_path(target.declared_in / rendered_source)
         live_path = expand_path(rendered_path, dereference=False)
         capture_command = (
             render_template_string(target.capture, context, base_dir=target.declared_in, source_path=target.declared_in)

@@ -8,6 +8,7 @@ from jinja2 import TemplateSyntaxError
 
 from dotman.command_runtime import CommandRuntime
 from dotman.file_access import read_bytes
+from dotman.paths import real_path
 from dotman.templates import JinjaRenderError, template_syntax_tokens
 from dotman.text_merge import TextMergeFailed, merge_text
 
@@ -191,7 +192,7 @@ def _resolve_existing_file(
                 raise CaptureError(path=None, detail=f"requires {label} via {env_name}")
             raise CaptureError(path=None, detail=f"requires {label} via {env_name} or {option_name}")
 
-    resolved_path = Path(resolved_value).expanduser().resolve()
+    resolved_path = real_path(Path(resolved_value).expanduser())
     if not resolved_path.exists():
         raise CaptureError(path=resolved_path, detail=f"requires an existing {label}")
     if not resolved_path.is_file():

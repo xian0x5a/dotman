@@ -124,3 +124,17 @@ def test_shell_editor_receives_only_sources_in_primary_then_additional_order(tmp
 
     assert result.exit_code == 0
     assert [source.read_text() for source in sources] == ["edited 0", "edited 1", "edited 2"]
+
+
+def test_resolve_editor_additional_sources_keeps_a_link_loop_root_relative(tmp_path: Path) -> None:
+    from dotman.models import AdditionalSource
+    from dotman.reconcile import resolve_editor_additional_sources
+
+    root = tmp_path / "loop-root"
+    peer = tmp_path / "loop-peer"
+    root.symlink_to(peer)
+    peer.symlink_to(root)
+
+    assert resolve_editor_additional_sources((AdditionalSource(path="files/helper.txt", root=root),)) == [
+        root / "files" / "helper.txt"
+    ]

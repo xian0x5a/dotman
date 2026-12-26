@@ -255,3 +255,24 @@ def test_capture_patch_preserves_typed_interruption(tmp_path: Path) -> None:
         capture_patch(repo_path=path, review_repo_path=path, review_live_path=path, project_repo_bytes=project,
                       command_runtime=current_command_runtime(), protect_template_syntax=False)
     assert caught.value is interruption
+
+
+def test_capture_patch_reports_a_link_loop_review_path(tmp_path: Path) -> None:
+    repo_path = tmp_path / "config.txt"
+    repo_path.write_text("greeting = hello\n", encoding="utf-8")
+    review_repo_path = tmp_path / "loop-a"
+    loop_peer = tmp_path / "loop-b"
+    review_repo_path.symlink_to(loop_peer)
+    loop_peer.symlink_to(review_repo_path)
+
+    with pytest.raises(CaptureError, match="requires an existing review repo path") as exc_info:
+        capture_patch(
+            repo_path=repo_path,
+            review_repo_path=review_repo_path,
+            review_live_path=repo_path,
+            project_repo_bytes=lambda candidate_bytes: candidate_bytes,
+            command_runtime=current_command_runtime(),
+            protect_template_syntax=False,
+        )
+
+    assert exc_info.value.path == review_repo_path
